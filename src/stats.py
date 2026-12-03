@@ -41,11 +41,11 @@ def calculate_p(r_null, r_true, n_perm, H0):
         numerator = np.sum(np.abs(r_null) >= np.abs(r_true), axis=0) + 1
         p_ = numerator / denominator
     elif H0 == 'greater':
-        numerator = np.sum(r_true > r_null, axis=0) + 1
-        p_ = 1 - (numerator / denominator)
+        numerator = np.sum(r_null >= r_true, axis=0) + 1
+        p_ = numerator / denominator
     else:  # H0 == 'less':
-        numerator = np.sum(r_true < r_null, axis=0) + 1
-        p_ = 1 - (numerator / denominator)
+        numerator = np.sum(r_null <= r_true, axis=0) + 1
+        p_ = numerator / denominator
     return p_
 
 
