@@ -252,3 +252,33 @@ def sign_flip_test(d, n_flip=10000, seed=0, cluster=True, alpha=0.05):
     if cluster:
         p = cluster_correction(mean, p, null.T, alpha=alpha)
     return mean, p, null
+
+
+def bootstrap_participants_ci(d, n_boot=5000, seed=0, ci=95):
+    """Percentile CI of the mean over participants (axis 0) from n_boot bootstrap
+    resamples of participants; the same resamples at every other index, so the CI
+    is smooth over time. d: (n_subj, ...) -> low, high (...)."""
+    d = np.asarray(d, dtype=float)
+    n_subj = d.shape[0]
+    rng = np.random.default_rng(seed)
+    counts = np.zeros((n_boot, n_subj))
+    np.add.at(counts, (np.repeat(np.arange(n_boot), n_subj),
+                       rng.integers(n_subj, size=n_boot * n_subj)), 1)
+    boot = np.tensordot(counts, d, axes=(1, 0)) / n_subj
+    return np.percentile(boot, [(100 - ci) / 2, 100 - (100 - ci) / 2], axis=0)
+
+
+def group_signflip_stats(values, null_means, cluster=True, n_flip=10000, n_boot=5000, seed=0):
+    """Group statistics used for every time-resolved measure:
+      chance  each participant's permutation-null mean (null_means, same shape)
+      score   values - null_means, averaged over participants
+      CI      95% bootstrap over participants (bootstrap_participants_ci)
+      p       one-tailed sign-flip test over participants (sign_flip_test),
+              cluster-corrected over the last axis if cluster
+    values, null_means: (n_subj, n_time) -> dict of (n_time,) arrays."""
+    corrected = np.asarray(values, dtype=float) - np.asarray(null_means, dtype=float)
+    score, p, _ = sign_flip_test(corrected, n_flip=n_flip, seed=seed, cluster=cluster)
+    low_ci, high_ci = bootstrap_participants_ci(corrected, n_boot=n_boot, seed=seed)
+    return {'score': score, 'low_ci': low_ci, 'high_ci': high_ci, 'p': p,
+            'raw': np.asarray(values, dtype=float).mean(axis=0),
+            'chance': np.asarray(null_means, dtype=float).mean(axis=0)}

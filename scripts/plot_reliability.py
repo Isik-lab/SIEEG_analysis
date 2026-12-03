@@ -6,7 +6,7 @@ import matplotlib.pyplot as plt
 from glob import glob
 from pathlib import Path
 from tqdm import tqdm
-from src.stats import spearman_brown, sign_flip_test
+from src.stats import spearman_brown, group_signflip_stats
 from src.temporal import smooth
 
 # Centered moving average for plotting (odd length, so no time shift; the edges
@@ -24,7 +24,7 @@ def load_timecourse(files, n_flip=10000, n_boot=5000, seed=0):
       score   r minus the participant's chance level, averaged over participants
       CI      95% bootstrap over participants (n_boot resamples)
       test    one-tailed sign-flip permutation test over participants (random
-              effects; src.stats.sign_flip_test): n_flip random sign assignments
+              effects; src.stats.group_signflip_stats): n_flip random sign assignments
               (10,000, including the identity, so p >= 1e-4), cluster-corrected
               over time with the max cluster mass
     Spearman-Brown is then applied to the group values (score, CI); it is
@@ -43,20 +43,11 @@ def load_timecourse(files, n_flip=10000, n_boot=5000, seed=0):
     values, null_means = np.stack(values), np.stack(null_means)                   # (S, T)
     print(f'Loaded {values.shape[0]} participants, {len(null_cols)} permutations each')
 
-    corrected = values - null_means                                               # (S, T)
-    score, p, _ = sign_flip_test(corrected, n_flip=n_flip, seed=seed, cluster=True)
-
-    # Bootstrap over participants: resample counts -> weighted means
-    n_subj = corrected.shape[0]
-    rng = np.random.default_rng(seed)
-    counts = np.zeros((n_boot, n_subj))
-    np.add.at(counts, (np.repeat(np.arange(n_boot), n_subj),
-                       rng.integers(n_subj, size=n_boot * n_subj)), 1)
-    low_ci, high_ci = np.percentile(counts @ corrected / n_subj, [2.5, 97.5], axis=0)
-
-    mean_df = pd.DataFrame({'time': times, 'r': score, 'raw_r': values.mean(axis=0),
-                            'chance': null_means.mean(axis=0),
-                            'low_ci': low_ci, 'high_ci': high_ci, 'p': p})
+    stats = group_signflip_stats(values, null_means, cluster=True, n_flip=n_flip,
+                                 n_boot=n_boot, seed=seed)
+    mean_df = pd.DataFrame({'time': times, 'r': stats['score'], 'raw_r': stats['raw'],
+                            'chance': stats['chance'], 'low_ci': stats['low_ci'],
+                            'high_ci': stats['high_ci'], 'p': stats['p']})
     for col in ['r', 'low_ci', 'high_ci']:
         mean_df[f'{col}_sb'] = spearman_brown(mean_df[col])
     return mean_df
@@ -137,13 +128,13 @@ def main():
     parser.add_argument('--overwrite', action=argparse.BooleanOptionalAction, default=False,
                         help='whether to redo the summary statistics')
     parser.add_argument('--final_plot', '-p', type=str,
-                        default='/home/emcmaho7/scratch4-lisik3/emcmaho7/SIEEG_analysis/reports/figures/FinalFigures')
+                        default='reports/figures/FinalFigures')
     parser.add_argument('--out_dir', '-o', type=str, help='directory for outputs',
-                        default='/home/emcmaho7/scratch4-lisik3/emcmaho7/SIEEG_analysis/data/interim')
+                        default='data/interim')
     parser.add_argument('--out_csv', type=str, help='output csv',
                         default='reliability.csv')
     parser.add_argument('--reliability_dir', '-r', type=str, help='directory for input',
-                        default='/home/emcmaho7/scratch4-lisik3/emcmaho7/SIEEG_analysis/data/interim/eegReliability')
+                        default='data/interim/eegReliability')
     args = parser.parse_args()
     PlotReliability(args).run()
 
