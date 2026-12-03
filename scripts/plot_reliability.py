@@ -17,7 +17,7 @@ from matplotlib import gridspec
 from shutil import copyfile
 
 
-def load_timecourse(files, n_flip=10000, n_boot=5000, seed=0):
+def load_timecourse(files, n_flip=10000, n_boot=10000, seed=0):
     """Group statistics on the channel-averaged split-half r:
       chance  each participant's permutation-null mean (5,000 video shuffles in
               eeg_reliability.py), per time point

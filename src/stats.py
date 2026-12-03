@@ -254,7 +254,7 @@ def sign_flip_test(d, n_flip=10000, seed=0, cluster=True, alpha=0.05):
     return mean, p, null
 
 
-def bootstrap_participants_ci(d, n_boot=5000, seed=0, ci=95):
+def bootstrap_participants_ci(d, n_boot=10000, seed=0, ci=95):
     """Percentile CI of the mean over participants (axis 0) from n_boot bootstrap
     resamples of participants; the same resamples at every other index, so the CI
     is smooth over time. d: (n_subj, ...) -> low, high (...)."""
@@ -268,7 +268,7 @@ def bootstrap_participants_ci(d, n_boot=5000, seed=0, ci=95):
     return np.percentile(boot, [(100 - ci) / 2, 100 - (100 - ci) / 2], axis=0)
 
 
-def group_signflip_stats(values, null_means, cluster=True, n_flip=10000, n_boot=5000, seed=0):
+def group_signflip_stats(values, null_means, cluster=True, n_flip=10000, n_boot=10000, seed=0):
     """Group statistics used for every time-resolved measure:
       chance  each participant's permutation-null mean (null_means, same shape)
       score   values - null_means, averaged over participants
