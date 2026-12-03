@@ -176,6 +176,7 @@ def plot_simple(out_file, df_time, df_latency, colors, title_names):
     fig.text(0.01, .95, 'A', ha='center', fontsize=12)
     # fig.text(0.7, .95, 'B', ha='center', fontsize=12)
     plt.savefig(out_file)
+    plt.savefig(Path(out_file).with_suffix('.png'), dpi=200)  # for viewing / the report
 
 def plot_full_timecourse(out_file, stats_df, colors, title_names):
     _, axes = plt.subplots(3, 2, figsize=(7.5, 5.25), sharex=True, sharey=True)
@@ -234,6 +235,7 @@ def plot_full_timecourse(out_file, stats_df, colors, title_names):
 
     plt.tight_layout()
     plt.savefig(out_file)
+    plt.savefig(Path(out_file).with_suffix('.png'), dpi=200)  # for viewing / the report
 
 def plot_full_latency(out_file, stats_df, colors, title_names):
     _, ax = plt.subplots(figsize=(7.5, 3))
@@ -278,6 +280,7 @@ def plot_full_latency(out_file, stats_df, colors, title_names):
 
     plt.tight_layout()
     plt.savefig(out_file)
+    plt.savefig(Path(out_file).with_suffix('.png'), dpi=200)  # for viewing / the report
 
 
 class PlotROIDecoding:
@@ -335,10 +338,10 @@ class PlotROIDecoding:
                                   df_time, colors, title_names)
             plot_full_latency(f'{self.out_dir}/{out_plot}_latency.pdf', df_latency,
                               colors, title_names)
-            shutil.copyfile(f'{self.out_dir}/{out_plot}_timecourse.pdf',
-                            f'{self.final_plot}/{out_plot}_timecourse.pdf')
-            shutil.copyfile(f'{self.out_dir}/{out_plot}_latency.pdf',
-                            f'{self.final_plot}/{out_plot}_latency.pdf')
+            if Path(self.final_plot).resolve() != Path(self.out_dir).resolve():
+                for kind in ['timecourse', 'latency']:
+                    shutil.copyfile(f'{self.out_dir}/{out_plot}_{kind}.pdf',
+                                    f'{self.final_plot}/{out_plot}_{kind}.pdf')
 
 
 def main():

@@ -68,7 +68,7 @@ def main():
         ax.axvline(500, color='grey', ls='--', lw=1, zorder=0)
         ax.axhline(0, color='grey', lw=1, zorder=0)
         ax.set_xlim(-200, 1000)
-        ax.set_ylim(bottom=ymin)
+        ax.set_ylim(ymin, stats['high_ci'].max() + 0.03)  # shared y: fit every band
         ax.set_title(TITLES.get(roi, roi))
         ax.set_xlabel('Time (ms)')
         ax.spines[['top', 'right']].set_visible(False)
