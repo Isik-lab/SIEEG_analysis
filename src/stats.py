@@ -268,17 +268,22 @@ def bootstrap_participants_ci(d, n_boot=10000, seed=0, ci=95):
     return np.percentile(boot, [(100 - ci) / 2, 100 - (100 - ci) / 2], axis=0)
 
 
-def group_signflip_stats(values, null_means, cluster=True, n_flip=10000, n_boot=10000, seed=0):
+def group_signflip_stats(values, null_means, cluster=True, n_flip=10000, n_boot=10000, seed=0,
+                         subtract_chance=True):
     """Group statistics used for every time-resolved measure:
       chance  each participant's permutation-null mean (null_means, same shape)
-      score   values - null_means, averaged over participants
-      CI      95% bootstrap over participants (bootstrap_participants_ci)
-      p       one-tailed sign-flip test over participants (sign_flip_test),
-              cluster-corrected over the last axis if cluster
+      p       one-tailed sign-flip test over participants of values - null_means
+              (sign_flip_test), cluster-corrected over the last axis if cluster
+      score   mean over participants of values - null_means (subtract_chance) or
+              of the values themselves (subtract_chance=False, for plotting the
+              uncorrected scores; the test still uses values - null_means)
+      CI      95% bootstrap over participants of the same quantity as score
     values, null_means: (n_subj, n_time) -> dict of (n_time,) arrays."""
-    corrected = np.asarray(values, dtype=float) - np.asarray(null_means, dtype=float)
-    score, p, _ = sign_flip_test(corrected, n_flip=n_flip, seed=seed, cluster=cluster)
-    low_ci, high_ci = bootstrap_participants_ci(corrected, n_boot=n_boot, seed=seed)
-    return {'score': score, 'low_ci': low_ci, 'high_ci': high_ci, 'p': p,
-            'raw': np.asarray(values, dtype=float).mean(axis=0),
+    values = np.asarray(values, dtype=float)
+    corrected = values - np.asarray(null_means, dtype=float)
+    _, p, _ = sign_flip_test(corrected, n_flip=n_flip, seed=seed, cluster=cluster)
+    shown = corrected if subtract_chance else values
+    low_ci, high_ci = bootstrap_participants_ci(shown, n_boot=n_boot, seed=seed)
+    return {'score': shown.mean(axis=0), 'low_ci': low_ci, 'high_ci': high_ci, 'p': p,
+            'raw': values.mean(axis=0), 'corrected': corrected.mean(axis=0),
             'chance': np.asarray(null_means, dtype=float).mean(axis=0)}

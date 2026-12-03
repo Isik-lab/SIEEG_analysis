@@ -21,9 +21,10 @@ def load_timecourse(files, n_flip=10000, n_boot=10000, seed=0):
     """Group statistics on the channel-averaged split-half r:
       chance  each participant's permutation-null mean (5,000 video shuffles in
               eeg_reliability.py), per time point
-      score   r minus the participant's chance level, averaged over participants
-      CI      95% bootstrap over participants (n_boot resamples)
-      test    one-tailed sign-flip permutation test over participants (random
+      score   r averaged over participants (not chance-corrected)
+      CI      95% bootstrap over participants of r (n_boot resamples)
+      test    one-tailed sign-flip permutation test over participants of r minus
+              the participant's chance level (random
               effects; src.stats.group_signflip_stats): n_flip random sign assignments
               (10,000, including the identity, so p >= 1e-4), cluster-corrected
               over time with the max cluster mass
@@ -44,8 +45,8 @@ def load_timecourse(files, n_flip=10000, n_boot=10000, seed=0):
     print(f'Loaded {values.shape[0]} participants, {len(null_cols)} permutations each')
 
     stats = group_signflip_stats(values, null_means, cluster=True, n_flip=n_flip,
-                                 n_boot=n_boot, seed=seed)
-    mean_df = pd.DataFrame({'time': times, 'r': stats['score'], 'raw_r': stats['raw'],
+                                 n_boot=n_boot, seed=seed, subtract_chance=False)
+    mean_df = pd.DataFrame({'time': times, 'r': stats['score'], 'r_corrected': stats['corrected'],
                             'chance': stats['chance'], 'low_ci': stats['low_ci'],
                             'high_ci': stats['high_ci'], 'p': stats['p']})
     for col in ['r', 'low_ci', 'high_ci']:

@@ -47,15 +47,15 @@ def load_roi_arrays(files):
 
 
 def load_timecourse(values, null_means, rois, times):
-    """Group statistics for each ROI (src.stats.group_signflip_stats): chance = each
-    EEG participant's permutation-null mean; score = mean over EEG participants of
-    the chance-corrected r; 95% bootstrap CI over EEG participants (N_BOOT
-    resamples); one-tailed sign-flip test over EEG participants (N_FLIP random
-    flips), cluster-corrected over time."""
+    """Group statistics for each ROI (src.stats.group_signflip_stats): score = mean
+    over EEG participants of r (not chance-corrected); 95% bootstrap CI over EEG
+    participants (N_BOOT resamples); one-tailed sign-flip test over EEG
+    participants (N_FLIP random flips) of r minus each participant's
+    permutation-null mean, cluster-corrected over time."""
     out = []
     for i, roi in enumerate(rois):
         stats = group_signflip_stats(values[:, i], null_means[:, i], cluster=True,
-                                     n_flip=N_FLIP, n_boot=N_BOOT)
+                                     n_flip=N_FLIP, n_boot=N_BOOT, subtract_chance=False)
         out.append(pd.DataFrame({'roi_name': roi, 'time': times, **stats}))
     return pd.concat(out, ignore_index=True)
 
@@ -71,7 +71,7 @@ def load_latency(values, null_means, rois, times):
     out = []
     for i, roi in enumerate(rois):
         stats = group_signflip_stats(v[:, i], n[:, i], cluster=False,
-                                     n_flip=N_FLIP, n_boot=N_BOOT)
+                                     n_flip=N_FLIP, n_boot=N_BOOT, subtract_chance=False)
         out.append(pd.DataFrame({'roi_name': roi, 'time_window': np.array(starts, dtype=int), **stats}))
     return pd.concat(out, ignore_index=True)
 

@@ -2,10 +2,10 @@
 (default: MT and EBA, original fracridge vs revised GLMsingle ROIs).
 
 Same statistics as plot_roi_decoding.py, separately for each ROI definition:
-  chance  each EEG participant's refit permutation-null mean
-  score   chance-corrected Pearson r, averaged over fMRI then EEG participants
+  score   Pearson r, averaged over fMRI then EEG participants (not chance-corrected)
   CI      95% bootstrap over EEG participants (10,000 resamples)
-  test    one-tailed sign-flip test over EEG participants (10,000 flips),
+  test    one-tailed sign-flip test over EEG participants (10,000 flips) of r
+          minus each participant's refit permutation-null mean,
           cluster-corrected over time; bars below the curves, onset in ms
 
     python scripts/plot_roi_set_comparison.py
