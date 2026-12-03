@@ -8,7 +8,8 @@ Inputs: data/interim/ROIComparison/{fracridge,glmsingle}_{pearsonr,r2_score}/sub
   - R^2 only: baseline shift, subtracting each EEG participant's mean pre-stimulus
     (time < 0) R^2 for that ROI (not the permutation null mean)
   - line: mean over EEG participants; band: +/- 1 SEM over EEG participants
-  - 10-sample moving average, as in the manuscript ROI figure
+  - centered 11-sample moving average for plotting (src.temporal.smooth, as in the
+    revision figures; the statistics are on unsmoothed data)
 No permutation tests or bootstraps.
 
 Layout: one row per ROI; left Pearson r, right R^2; original and revised overlaid.
@@ -24,12 +25,14 @@ import numpy as np
 import pandas as pd
 from matplotlib.lines import Line2D
 
+from src.temporal import smooth
+
 ROIS = ['EVC', 'MT', 'LOC', 'EBA', 'pSTS', 'aSTS']
 ROI_TITLES = ['EVC', 'MT', 'LOC', 'EBA', 'pSTS-SI', 'aSTS-SI']
 ROI_SETS = {'fracridge': ('Original ROIs (fracridge)', '#888888'),
             'glmsingle': ('Revised ROIs (GLMsingle)', '#338ea7')}
 SCORES = {'pearsonr': 'Prediction ($r$)', 'r2_score': '$R^2$ (pre-stim baseline)'}
-SMOOTH = np.ones(10) / 10
+SMOOTH_WINDOW = 11
 
 
 def load(in_dir, roi_set, score):
@@ -72,8 +75,8 @@ def main():
             mean = values.mean(axis=0)
             sem = values.std(axis=0, ddof=1) / np.sqrt(len(values))
             for iroi, roi in enumerate(ROIS):
-                m = np.convolve(mean[iroi], SMOOTH, mode='same')
-                s = np.convolve(sem[iroi], SMOOTH, mode='same')
+                m = smooth(mean[iroi], window_size=SMOOTH_WINDOW)
+                s = smooth(sem[iroi], window_size=SMOOTH_WINDOW)
                 ax = axes[iroi, icol]
                 ax.fill_between(times, m - s, m + s, color=color, alpha=0.25, edgecolor=None)
                 ax.plot(times, m, color=color, linewidth=1.5)

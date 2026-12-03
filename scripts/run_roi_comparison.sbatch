@@ -14,6 +14,7 @@
 set -e
 cd /orcd/data/ngk/001/users/emaliem/SIEEG_analysis_touchstone
 export PYTHONPATH=.:scripts
+export CUDA_VISIBLE_DEVICES=  # CPU only: the same numerics on every node
 PY=/orcd/data/ngk/001/users/emaliem/miniconda3/envs/eeg/bin/python
 DATA=/orcd/data/ngk/001/users/emaliem/SIEEG_analysis/data/interim
 S=$(printf "%02d" $SLURM_ARRAY_TASK_ID)

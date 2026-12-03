@@ -56,6 +56,9 @@ def main():
             roi_mean=True, alpha_start=args.alpha_start, alpha_stop=args.alpha_stop,
             n_alphas=args.n_alphas, scoring='pearsonr', n_perm=0, out_dir=args.out_dir,
             eeg_file=args.eeg_file, smoothing=False, fmri_dir=fmri_dir))
+        # Always CPU: fMRIRegression picks cuda when a GPU is visible, which changes
+        # numerics and breaks writing the outputs (some CPU nodes expose a GPU)
+        reg.device = 'cpu'
         regs[roi_set] = reg
         b = loading.load_behavior(fmri_dir)
         fmri, meta = loading.load_fmri(fmri_dir, roi_mean=True)
