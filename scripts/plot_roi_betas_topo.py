@@ -100,7 +100,7 @@ def plot_grid(out_file, binned, quantity, rois, titles, channels, info, sphere, 
         cbars.append(cbar)
     # One label for all the colour bars, reading top to bottom, beside the middle of the column
     top, bottom = cbars[0].ax.get_position(), cbars[-1].ax.get_position()
-    fig.text(top.x1 + 0.045, (top.y1 + bottom.y0) / 2, CBAR_LABELS[quantity], rotation=270,
+    fig.text(top.x1 + 0.03, (top.y1 + bottom.y0) / 2, CBAR_LABELS[quantity], rotation=270,
              ha='center', va='center', fontsize=FONT['row'])
     # No title or note on the figure: the manuscript caption explains it
     if caption:
