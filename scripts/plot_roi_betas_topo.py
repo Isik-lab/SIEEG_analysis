@@ -32,7 +32,7 @@ from plot_reliability_topo import make_info, head_sphere
 ROIS = ['EVC', 'MT', 'LOC', 'EBA', 'pSTS', 'aSTS']
 ROI_TITLES = ['EVC', 'MT', 'LOC', 'EBA', 'pSTS-SI', 'aSTS-SI']
 LABELS = {'beta': 'Ridge weight', 'pattern': 'Activation pattern ($r$)'}
-CBAR_LABELS = {'beta': 'Weight', 'pattern': 'Activation ($r$)'}  # one per row's colour bar
+CBAR_LABELS = {'beta': 'Ridge weight', 'pattern': 'Correlation of each channel with the predicted ROI response ($r$)'}  # one per row's colour bar
 FONT = {'title': 13, 'row': 13, 'tick': 10, 'suptitle': 15, 'note': 11}
 CAPTION = ('Framed: EEG decoding of that ROI significant at more than half '
            'of the time points in the window (cluster-corrected, one-tailed p < .05)')
@@ -74,6 +74,7 @@ def plot_grid(out_file, binned, quantity, rois, titles, channels, info, sphere, 
                              dpi=300, squeeze=False)
     height = fig.get_figheight()
     fig.subplots_adjust(top=1 - 0.8 / height, bottom=0.45 / height)
+    cbars = []
     for i, roi in enumerate(rois):
         rdf = binned[binned.roi_name == roi]
         maps = [rdf[rdf.bin_start == lo].set_index('channel').loc[channels, quantity].to_numpy()
@@ -96,7 +97,11 @@ def plot_grid(out_file, binned, quantity, rois, titles, channels, info, sphere, 
                         ha='right', va='center', fontsize=FONT['row'])
         cbar = fig.colorbar(im, ax=axes[i, :].tolist(), fraction=0.02, pad=0.015)
         cbar.ax.tick_params(labelsize=FONT['tick'])
-        cbar.set_label(CBAR_LABELS[quantity], fontsize=FONT['tick'])
+        cbars.append(cbar)
+    # One label for all the colour bars, reading top to bottom, beside the middle of the column
+    top, bottom = cbars[0].ax.get_position(), cbars[-1].ax.get_position()
+    fig.text(top.x1 + 0.045, (top.y1 + bottom.y0) / 2, CBAR_LABELS[quantity], rotation=270,
+             ha='center', va='center', fontsize=FONT['row'])
     # No title or note on the figure: the manuscript caption explains it
     if caption:
         fig.text(0.5, 0.2 / fig.get_figheight(), caption, ha='center', va='top', fontsize=FONT['note'])
@@ -113,7 +118,7 @@ def main():
                         default='data/interim/PlotROIDecodingTS/roi_decoding_timecourse.csv')
     parser.add_argument('--out_dir', '-o', type=str, default='data/interim/PlotROIBetasTS')
     parser.add_argument('--bin_size', type=float, default=50)
-    parser.add_argument('--bin_range', type=float, nargs=2, default=[100, 500])
+    parser.add_argument('--bin_range', type=float, nargs=2, default=[0, 500])
     args = parser.parse_args()
     edges = np.arange(args.bin_range[0], args.bin_range[1] + args.bin_size, args.bin_size)
     Path(args.out_dir).mkdir(exist_ok=True, parents=True)
