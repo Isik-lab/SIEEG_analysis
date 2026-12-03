@@ -16,5 +16,7 @@ export PYTHONPATH=.:scripts
 export CUDA_VISIBLE_DEVICES=  # CPU only: the same numerics on every node
 PY=/orcd/data/ngk/001/users/emaliem/miniconda3/envs/eeg/bin/python
 S=$(printf "%02d" $SLURM_ARRAY_TASK_ID)
+FMRI=${FMRI:-data/interim/ReorganizefMRI}      # override: FMRI=... OUT=... ROIS="MT EBA" sbatch --export=ALL ...
+OUT=${OUT:-data/interim/fMRIRegressionTS}
 $PY scripts/fmri_regression.py -e data/interim/eegPreprocessing/all_trials/sub-$S.parquet \
-    -f data/interim/ReorganizefMRI -o data/interim/fMRIRegressionTS --scoring pearsonr --n_perm 1000
+    -f $FMRI -o $OUT --scoring pearsonr --n_perm 1000 ${ROIS:+--rois $ROIS}

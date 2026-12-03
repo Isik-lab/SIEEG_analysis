@@ -32,6 +32,7 @@ class fMRIRegression:
             self.out_name = f'{self.out_dir}/{self.eeg_file.split("/")[-1].split(".parquet")[0]}_full-brain'
         print(vars(self)) 
         self.fmri_dir = args.fmri_dir
+        self.rois = getattr(args, 'rois', None)  # roi_mean only: subset of ROIs to fit
         self.behavior_categories = {'expanse': 'rating-expanse', 'object': 'rating-object',
                                     'agent_distance': 'rating-agent_distance', 'facingness': 'rating-facingness',
                                     'joint_action': 'rating-joint_action', 'communication': 'rating-communication',
@@ -40,6 +41,13 @@ class fMRIRegression:
     def load_and_validate(self):
         behavior = loading.load_behavior(self.fmri_dir)
         fmri, fmri_meta = loading.load_fmri(self.fmri_dir, roi_mean=self.roi_mean, smoothing=self.smoothing)
+        if self.roi_mean and self.rois:
+            # columns of fmri are in the row order of fmri_meta (both sorted by subject, then ROI)
+            keep = fmri_meta['roi_name'].isin(self.rois).to_numpy()
+            if set(self.rois) - set(fmri_meta['roi_name']):
+                raise ValueError(f'ROIs not found: {set(self.rois) - set(fmri_meta.roi_name)}')
+            fmri, fmri_meta = fmri.loc[:, keep], fmri_meta[keep].reset_index(drop=True)
+            print(f'Fitting {keep.sum()} targets: {sorted(self.rois)}')
         
         # Check EEG trials 
         eeg_raw = loading.load_eeg(self.eeg_file)
@@ -193,6 +201,8 @@ def main():
                         help='number of log-spaced alphas (0.25-decade steps for -1 to 7)')
     parser.add_argument('--scoring', type=str, default='pearsonr',
                         help='scoring function. Options are pearsonr, r2_score, r2_adj, or explained_variance')     
+    parser.add_argument('--rois', type=str, nargs='+', default=None,
+                        help='roi_mean only: fit only these ROIs (default: all)')
     parser.add_argument('--n_perm', type=int, default=1000,
                         help='number of refit permutations (training fMRI shuffled); only their mean, the chance level, is used')
     args = parser.parse_args()
