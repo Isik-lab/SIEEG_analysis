@@ -14,6 +14,9 @@ from src.temporal import bin_time_windows_cut, smooth
 
 # centered moving average for plotting only (statistics are on unsmoothed data)
 SMOOTH_WINDOW = 11
+# group statistics: sign-flip draws and bootstrap resamples over EEG participants
+N_FLIP = 10000
+N_BOOT = 10000
 
 
 def load_roi_arrays(files):
@@ -46,11 +49,13 @@ def load_roi_arrays(files):
 def load_timecourse(values, null_means, rois, times):
     """Group statistics for each ROI (src.stats.group_signflip_stats): chance = each
     EEG participant's permutation-null mean; score = mean over EEG participants of
-    the chance-corrected r; 95% bootstrap CI over EEG participants; one-tailed
-    sign-flip test over EEG participants, cluster-corrected over time."""
+    the chance-corrected r; 95% bootstrap CI over EEG participants (N_BOOT
+    resamples); one-tailed sign-flip test over EEG participants (N_FLIP random
+    flips), cluster-corrected over time."""
     out = []
     for i, roi in enumerate(rois):
-        stats = group_signflip_stats(values[:, i], null_means[:, i], cluster=True)
+        stats = group_signflip_stats(values[:, i], null_means[:, i], cluster=True,
+                                     n_flip=N_FLIP, n_boot=N_BOOT)
         out.append(pd.DataFrame({'roi_name': roi, 'time': times, **stats}))
     return pd.concat(out, ignore_index=True)
 
@@ -65,7 +70,8 @@ def load_latency(values, null_means, rois, times):
     n = np.stack([null_means[..., windows == w].mean(axis=-1) for w in starts], axis=-1)
     out = []
     for i, roi in enumerate(rois):
-        stats = group_signflip_stats(v[:, i], n[:, i], cluster=False)
+        stats = group_signflip_stats(v[:, i], n[:, i], cluster=False,
+                                     n_flip=N_FLIP, n_boot=N_BOOT)
         out.append(pd.DataFrame({'roi_name': roi, 'time_window': np.array(starts, dtype=int), **stats}))
     return pd.concat(out, ignore_index=True)
 
