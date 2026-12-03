@@ -63,11 +63,11 @@ def window_reliability(df, start, end, channels):
     return spearman_brown(r.to_numpy())
 
 
-def plot_topo(ax, values, info, sphere, vlim, title):
+def plot_topo(ax, values, info, sphere, vlim, title, sensors=True, fontsize=8):
     im, _ = mne.viz.plot_topomap(values, info, axes=ax, show=False, sphere=sphere,
                                  cmap='Reds', vlim=vlim, contours=0,
-                                 sensors=True, outlines='head')
-    ax.set_title(title, fontsize=8)
+                                 sensors=sensors, outlines='head')
+    ax.set_title(title, fontsize=fontsize)
     return im
 
 
@@ -115,18 +115,23 @@ class PlotReliabilityTopo:
             fig.savefig(f'{self.out_dir}/reliability_topo{self.tag}_{start:.0f}-{end:.0f}ms.{ext}', bbox_inches='tight', dpi=300 if ext == 'png' else 'figure')
         plt.close(fig)
 
-        # 2) Time-binned topomaps on a shared color scale
+        # 2) Time-binned topomaps on a shared color scale (manuscript figure; same style as
+        #    the ROI activation-pattern figure: no sensors, titles in ms without units, one
+        #    colour-bar label reading top to bottom; the caption gives the units)
         vmax = np.nanmax([np.nanmax(v) for _, _, v in bins])
-        ncols = int(np.ceil(len(bins) / 2))  # two rows
+        ncols = 5
         nrows = int(np.ceil(len(bins) / ncols))
-        fig, axes = plt.subplots(nrows, ncols, figsize=(1.1 * ncols + 0.8, 1.25 * nrows), dpi=600)
+        fig, axes = plt.subplots(nrows, ncols, figsize=(1.55 * ncols + 1.2, 1.6 * nrows), dpi=600,
+                                 squeeze=False)
         for ax, (lo, hi, vals) in zip(axes.ravel(), bins):
-            im = plot_topo(ax, vals, info, sphere, (0, vmax), f'{lo:.0f}–{hi:.0f} ms')
+            im = plot_topo(ax, vals, info, sphere, (0, vmax), f'{lo:.0f}–{hi:.0f}',
+                           sensors=False, fontsize=13)
         for ax in axes.ravel()[len(bins):]:
             ax.axis('off')
-        cbar = fig.colorbar(im, ax=axes, shrink=0.8, pad=0.01)
-        cbar.set_label('Reliability\n(Spearman-Brown $r$)', fontsize=7)
-        cbar.ax.tick_params(labelsize=6)
+        cbar = fig.colorbar(im, ax=axes, shrink=0.8, pad=0.02)
+        cbar.set_label('Split-half reliability (Spearman–Brown $r$)', fontsize=13,
+                       rotation=270, labelpad=18, va='bottom')
+        cbar.ax.tick_params(labelsize=10)
         for ext in ['pdf', 'png']:  # png for the HTML report
             fig.savefig(f'{self.out_dir}/reliability_topo{self.tag}_{self.bin_size:.0f}ms_bins.{ext}', bbox_inches='tight', dpi=300 if ext == 'png' else 'figure')
         plt.close(fig)
