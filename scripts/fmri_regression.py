@@ -6,7 +6,7 @@ import torch
 from pathlib import Path
 import numpy as np
 from src.stats import perm_gpu, bootstrap_gpu
-from src.regression import ridge, feature_scaler, ols
+from src.regression import ridge, feature_scaler, ols, ridge_gcv_batched
 import json
 from tqdm import tqdm
 from src.stats import compute_score
@@ -19,6 +19,7 @@ class fMRIRegression:
         self.roi_mean = args.roi_mean
         self.alpha_start = args.alpha_start
         self.alpha_stop = args.alpha_stop
+        self.n_alphas = args.n_alphas
         self.scoring = args.scoring
         self.n_perm = args.n_perm
         self.device = 'cuda' if torch.cuda.is_available() else 'cpu'
@@ -26,9 +27,9 @@ class fMRIRegression:
         self.eeg_file = args.eeg_file
         self.smoothing = args.smoothing
         if self.roi_mean:
-            self.out_name = f'{self.out_dir}/{self.eeg_file.split('/')[-1].split('.parquet')[0]}_rois.parquet'
+            self.out_name = f'{self.out_dir}/{self.eeg_file.split("/")[-1].split(".parquet")[0]}_rois.parquet'
         elif not self.roi_mean:
-            self.out_name = f'{self.out_dir}/{self.eeg_file.split('/')[-1].split('.parquet')[0]}_full-brain'
+            self.out_name = f'{self.out_dir}/{self.eeg_file.split("/")[-1].split(".parquet")[0]}_full-brain'
         print(vars(self)) 
         self.fmri_dir = args.fmri_dir
         self.behavior_categories = {'expanse': 'rating-expanse', 'object': 'rating-object',
@@ -106,28 +107,42 @@ class fMRIRegression:
             # First predict the variance in the fMRI by the EEG and predict the result
             X_train, X_test = train['eeg'][time_ind], test['eeg'][time_ind]
 
-            y_pred = ridge(X_train, y_train, X_test,
-                         alpha_start=self.alpha_start,
-                         alpha_stop=self.alpha_stop,
-                         device=self.device,
-                         rotate_x=True)['yhat']
+            if self.scoring == 'r2_score':
+                # deepjuice's TorchRidgeGCV cannot choose alpha by R^2 (its scorer swaps
+                # target and prediction and averages over targets), so R^2 fits use the
+                # corrected ridge: intercept, alpha per target by LOO squared error
+                # (= sklearn RidgeCV), as in the revision code.
+                yhat, _ = ridge_gcv_batched(X_train.cpu().numpy()[None], y_train.cpu().numpy(),
+                                            X_test.cpu().numpy()[None],
+                                            np.logspace(self.alpha_start, self.alpha_stop, self.n_alphas),
+                                            scoring='r2')
+                y_pred = torch.from_numpy(yhat[0]).to(y_true.device, y_true.dtype)
+            else:
+                y_pred = ridge(X_train, y_train, X_test,
+                             alpha_start=self.alpha_start,
+                             alpha_stop=self.alpha_stop,
+                             n_alphas=self.n_alphas,
+                             device=self.device,
+                             rotate_x=True)['yhat']
 
             # Evaluate against y
             scores[time_ind] = compute_score(y_true, y_pred, score_type=self.scoring,
                                              adjusted=X_train.size()[1])
 
             # Compute states 
-            if self.roi_mean: 
+            if self.roi_mean and self.n_perm > 0:
                 perm = perm_gpu(y_true, y_pred, n_perm=self.n_perm, score_type=self.scoring,
                                 adjusted=X_train.size()[1])
                 var = bootstrap_gpu(y_true, y_pred, n_perm=self.n_perm, score_type=self.scoring,
                                     adjusted=X_train.size()[1])
                 scores_null.append(torch.unsqueeze(perm, 2))
                 scores_var.append(torch.unsqueeze(var, 2))
-        if self.roi_mean: 
+        if self.roi_mean and self.n_perm > 0:
             scores_null = torch.cat(scores_null, 2).cpu().detach().numpy()
             scores_var = torch.cat(scores_var, 2).cpu().detach().numpy()
             return scores, scores_null, scores_var
+        elif self.roi_mean:
+            return scores, [], []
         else:
             return scores
 
@@ -173,10 +188,12 @@ def main():
                         help='predict the roi mean response instead of voxelwise responses')
     parser.add_argument('--smoothing', action=argparse.BooleanOptionalAction, default=False,
                         help='smooth the voxelwise response')
-    parser.add_argument('--alpha_start', type=int, default=-5,
+    parser.add_argument('--alpha_start', type=int, default=-1,
                         help='starting value in log space for the ridge alpha penalty')
-    parser.add_argument('--alpha_stop', type=int, default=30,
+    parser.add_argument('--alpha_stop', type=int, default=7,
                         help='stopping value in log space for the ridge alpha penalty')      
+    parser.add_argument('--n_alphas', type=int, default=33,
+                        help='number of log-spaced alphas (0.25-decade steps for -1 to 7)')
     parser.add_argument('--scoring', type=str, default='pearsonr',
                         help='scoring function. Options are pearsonr, r2_score, r2_adj, or explained_variance')     
     parser.add_argument('--n_perm', type=int, default=5000,

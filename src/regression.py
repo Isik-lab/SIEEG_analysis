@@ -267,7 +267,7 @@ def banded_ridge(X_train, y_train, X_test, groups,
 
 def ridge(X, y,
           X_test=None, groups=None, 
-          alpha_start=-2, alpha_stop=5,
+          alpha_start=-2, alpha_stop=5, n_alphas=50,
           scoring='pearsonr', device='cuda',
           n_components=None,
           rotate_x=False, return_alpha=False, return_betas=False):
@@ -281,6 +281,7 @@ def ridge(X, y,
         groups (torch.Tensor): defines groups for performing PCA rotation
         alpha_start (int, optional): smallest power for alpha. Defaults to -2.
         alpha_stop (int, optional): largest power for alpha. Defaults to 5.
+        n_alphas (int, optional): number of log-spaced alphas. Defaults to 50.
         scoring (str, optional): type of scoring function. Defaults to 'pearsonr'.
         device (str, optional): device location of tensors. Defaults to 'cuda'.
         rotate_x (bool, optional): rotate X using PCA prior to fitting regression
@@ -294,7 +295,7 @@ def ridge(X, y,
     if rotate_x and X_test is not None:
         X, X_test, _ = pca_rotation(X, X_test, groups, n_components)
 
-    pipe = TorchRidgeGCV(alphas=np.logspace(alpha_start, alpha_stop),
+    pipe = TorchRidgeGCV(alphas=np.logspace(alpha_start, alpha_stop, n_alphas),
                         alpha_per_target=True,
                         device=device,
                         scale_X=False,
@@ -579,3 +580,79 @@ def ols(X_train, y_train, X_test, rotate_x=True):
 #         torch.cuda.empty_cache()
 #     pd.DataFrame(out).to_pickle(f'{out_file_prefix}_roi-decoding.pkl.gz')
 
+
+
+def ridge_gcv_batched(X_train, y_train, X_test, alphas, scoring='r2', return_coef=False):
+    """Ridge regression with an unpenalized intercept, fit independently for a
+    batch of datasets, with the penalty chosen per batch and target by efficient
+    leave-one-out CV. With scoring='r2' this matches scikit-learn's
+    RidgeCV(fit_intercept=True, alpha_per_target=True) (LOO squared error), as in
+    the corrected ridge of the video_sentence_analysis project. DeepJuice's
+    TorchRidgeCV instead picked alpha by the LOO Pearson r, which ignores scale.
+
+    X and y are centered on the training data (the intercept). One thin SVD per
+    batch, Xc = U S V^T, then every alpha costs only elementwise work:
+        hat matrix      H = U diag(s^2 / (s^2 + a)) U^T + 11^T / n
+        LOO residual    e_i = (y_i - (Hy)_i) / (1 - H_ii)
+        coefficients    b = V diag(s / (s^2 + a)) U^T yc
+    Zero singular values get zero weight, so rank deficiency is harmless.
+
+    Args:
+        X_train (np.ndarray): (batch, n_train, n_features), e.g. one batch per time point
+        y_train (np.ndarray): (n_train, n_targets), shared across the batch
+        X_test (np.ndarray): (batch, n_test, n_features)
+        alphas (np.ndarray): candidate penalties
+        scoring (str): 'r2' chooses the alpha with the lowest LOO squared error
+            (= highest LOO R^2); 'pearsonr' the highest LOO Pearson r
+            (what deepjuice TorchRidgeGCV did with scoring='pearsonr').
+
+        return_coef (bool): also return the fitted weights
+
+    Returns:
+        yhat (np.ndarray): (batch, n_test, n_targets) test predictions
+        best_alpha (np.ndarray): (batch, n_targets) chosen penalties
+        coef (np.ndarray, only with return_coef): (batch, n_features, n_targets)
+            weights at the chosen penalty, in the units of the X and y given
+    """
+    n = X_train.shape[1]
+    x_mean = X_train.mean(axis=1, keepdims=True)              # (B,1,p)
+    y_mean = y_train.mean(axis=0, keepdims=True)              # (1,t)
+    X_train = X_train - x_mean
+    X_test = X_test - x_mean
+    y_train = y_train - y_mean
+    U, s, Vt = np.linalg.svd(X_train, full_matrices=False)  # U (B,n,k) s (B,k) Vt (B,k,p)
+    UTy = np.einsum('bnk,nt->bkt', U, y_train)                # (B,k,t)
+    s2 = s ** 2
+    best_score = np.full((X_train.shape[0], y_train.shape[1]), -np.inf)
+    best_alpha = np.zeros_like(best_score)
+    yhat = np.zeros((X_test.shape[0], X_test.shape[1], y_train.shape[1]))
+    best_coef = np.zeros((X_train.shape[0], X_train.shape[2], y_train.shape[1]))
+    for alpha in alphas:
+        f = s2 / (s2 + alpha)                                  # shrinkage per component
+        Hy = np.einsum('bnk,bkt->bnt', U, f[:, :, None] * UTy)
+        h = np.einsum('bnk,bk->bn', U ** 2, f) + 1 / n         # diag of hat matrix (+ intercept)
+        loo_pred = y_train - (y_train - Hy) / (1 - h)[:, :, None]
+        if scoring == 'r2':
+            score = -((y_train - loo_pred) ** 2).sum(axis=1)
+        elif scoring == 'pearsonr':
+            score = _batched_pearsonr(np.broadcast_to(y_train, loo_pred.shape), loo_pred)
+        else:
+            raise ValueError(f'Unknown scoring: {scoring}')
+        better = score > best_score
+        if better.any():
+            coef = np.einsum('bkp,bkt->bpt', Vt, (s / (s2 + alpha))[:, :, None] * UTy)
+            pred = np.einsum('bnp,bpt->bnt', X_test, coef)
+            yhat = np.where(better[:, None, :], pred, yhat)
+            best_coef = np.where(better[:, None, :], coef, best_coef)
+            best_score = np.where(better, score, best_score)
+            best_alpha = np.where(better, alpha, best_alpha)
+    if return_coef:
+        return yhat + y_mean, best_alpha, best_coef
+    return yhat + y_mean, best_alpha
+
+
+def _batched_pearsonr(x, y):
+    """Pearson r along axis -2: x, y (..., n, targets) -> (..., targets)."""
+    x = x - x.mean(axis=-2, keepdims=True)
+    y = y - y.mean(axis=-2, keepdims=True)
+    return (x * y).sum(axis=-2) / np.sqrt((x ** 2).sum(axis=-2) * (y ** 2).sum(axis=-2))
