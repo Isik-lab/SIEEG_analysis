@@ -72,7 +72,7 @@ def main():
         ax.set_title(TITLES.get(roi, roi))
         ax.set_xlabel('Time (ms)')
         ax.spines[['top', 'right']].set_visible(False)
-    axes[0].set_ylabel('Prediction ($r$, chance-corrected)')
+    axes[0].set_ylabel('Prediction ($r$)')
     fig.legend([Line2D([0], [0], color=c, lw=2) for _, _, c in SETS], [l for l, _, _ in SETS],
                loc='upper center', ncol=len(SETS), frameon=False, fontsize=8)
     fig.tight_layout(rect=(0, 0, 1, 0.9))

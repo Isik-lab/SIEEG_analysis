@@ -656,3 +656,85 @@ def _batched_pearsonr(x, y):
     x = x - x.mean(axis=-2, keepdims=True)
     y = y - y.mean(axis=-2, keepdims=True)
     return (x * y).sum(axis=-2) / np.sqrt((x ** 2).sum(axis=-2) * (y ** 2).sum(axis=-2))
+
+
+def ridge_loo_pearson_batched(X_train, y_train, X_test, alphas, time_batch=16, low_rank=True):
+    """Vectorized deepjuice TorchRidgeGCV(fit_intercept=False, scale_X=False,
+    scoring='pearsonr', alpha_per_target=True), for many datasets at once.
+
+    Same model and the same computation as deepjuice, organized differently:
+      - no centering or scaling; gram K = X X^T, eigendecomposition K = Q diag(e) Q^T
+      - for each alpha: dual coefficients c = Q diag(1/(e + a)) Q^T y, leave-one-out
+        predictions y - c / diag(G^-1), where diag(G^-1) = sum_k Q_ik^2 / (e_k + a)
+      - alpha per target with the highest leave-one-out Pearson r; ties go to the
+        first (smaller) alpha, as deepjuice only updates on a strictly better score
+      - alphas rounded to float32 first, as deepjuice does (torch.as_tensor(float32))
+    Differences from deepjuice are floating-point rounding (summation order).
+
+    low_rank: with more samples than features (n > p), K has rank <= p and its
+    n - p smallest eigenvalues are 0 up to rounding (~1e-13). Only the p largest
+    eigenpairs are used; the other directions get weight exactly 1/alpha (instead
+    of 1/(e + alpha) with e ~ 0), using that Q is orthogonal (sum_k Q_ik^2 = 1):
+        c = y / a + Q_p diag(1/(e_p + a) - 1/a) Q_p^T y
+        diag(G^-1) = 1 / a + sum_{k in p} Q_ik^2 (1/(e_k + a) - 1/a)
+    The products shrink from n x n to n x p. Same model; the only change is
+    treating ~1e-13 eigenvalues as 0.
+
+    Faster because: the eigendecompositions and products run batched over
+    datasets (e.g. time points), the per-alpha score uses sums instead of copying
+    the best coefficients and predictions at every alpha, and the dual
+    coefficients are computed once, at each target's chosen alpha.
+
+    Args:
+        X_train (torch.Tensor): (batch, n_train, n_features), float64
+        y_train (torch.Tensor): (n_train, n_targets), shared across the batch
+        X_test (torch.Tensor): (batch, n_test, n_features)
+        alphas (array-like): candidate penalties
+        time_batch (int): datasets processed together (memory ~ 5 x 8 bytes x
+            time_batch x n_train x n_targets)
+
+    Returns:
+        yhat (torch.Tensor): (batch, n_test, n_targets)
+        best_alpha (torch.Tensor): (batch, n_targets)
+    """
+    alphas = torch.as_tensor(np.asarray(alphas), dtype=torch.float32).to(torch.float64)
+    y = y_train.to(torch.float64)
+    n = y.shape[0]
+    yc = y - y.mean(dim=0, keepdim=True)
+    ss_y = (yc ** 2).sum(dim=0)                                   # (T,)
+    yhat_all, alpha_all = [], []
+    for start in range(0, X_train.shape[0], time_batch):
+        X = X_train[start:start + time_batch].to(torch.float64)
+        Xt = X_test[start:start + time_batch].to(torch.float64)
+        e, Q = torch.linalg.eigh(X @ X.transpose(1, 2))           # (B,n), (B,n,n) ascending
+        low = low_rank and X.shape[2] < n
+        if low:                                                   # keep the p largest
+            e, Q = e[:, -X.shape[2]:], Q[:, :, -X.shape[2]:]
+        z = Q.transpose(1, 2) @ y                                 # (B,k,T)
+        Q2 = Q ** 2
+        best = torch.full((X.shape[0], y.shape[1]), -torch.inf, dtype=torch.float64)
+        best_idx = torch.zeros_like(best, dtype=torch.long)
+        for ia, a in enumerate(alphas):
+            w = 1.0 / (e + a)                                     # (B,k)
+            if low:
+                c = y / a + Q @ ((w - 1.0 / a)[:, :, None] * z)
+                g = 1.0 / a + (Q2 * (w - 1.0 / a)[:, None, :]).sum(dim=-1)
+            else:
+                c = Q @ (w[:, :, None] * z)                       # (B,n,T)
+                g = (Q2 * w[:, None, :]).sum(dim=-1)              # (B,n) diag of G^-1
+            yp = y - c / g[:, :, None]                            # LOO predictions
+            num = (yc * yp).sum(dim=1)                            # (B,T)
+            ss_p = (yp ** 2).sum(dim=1) - yp.sum(dim=1) ** 2 / n
+            score = num / torch.sqrt(ss_y * ss_p)
+            better = score > best
+            best = torch.where(better, score, best)
+            best_idx = torch.where(better, torch.as_tensor(ia), best_idx)
+        a_sel = alphas[best_idx]                                  # (B,T)
+        if low:                                                   # dual coef at chosen alpha
+            c = y / a_sel[:, None, :] + Q @ (z * (1.0 / (e[:, :, None] + a_sel[:, None, :])
+                                                  - 1.0 / a_sel[:, None, :]))
+        else:
+            c = Q @ (z / (e[:, :, None] + a_sel[:, None, :]))
+        yhat_all.append((Xt @ X.transpose(1, 2)) @ c)             # X_test X^T c = X_test coef
+        alpha_all.append(a_sel)
+    return torch.cat(yhat_all), torch.cat(alpha_all)
