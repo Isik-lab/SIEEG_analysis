@@ -132,27 +132,28 @@ def compute_null_clusters(nulls, alpha=0.05, desc=None, verbose=False):
     else:
         iterator = range(n_perm)
 
+    # p-value of every permutation against all the other permutations at each time
+    # point, computed at once from ranks: (#others >= value + 1) / n_perm, the same
+    # as calculate_p(others, value, n_perm - 1, 'greater') in a loop
+    from scipy.stats import rankdata
+    rank_min = rankdata(nulls, axis=1, method='min')            # 1 = smallest
+    p_all = (n_perm - rank_min + 1) / n_perm
+
     cluster_null = []
     for i_perm in iterator:
         # Get the current random time series
         true = nulls[:, i_perm:i_perm + 1]
-
-        # Get the null distribution
-        indices_except_one = np.delete(np.arange(n_perm), i_perm)
-        null = nulls[:, indices_except_one]
-
-        # Calculate p and identify the clusters
-        p = calculate_p(null.T, true.T, n_perm-1, 'greater')
+        p = p_all[:, i_perm]
         label, n = ndimage.label(p < alpha) # Label the clusters where p is less than alpha
 
-        # If any clusters exist, find the largest one
-        if n > 0: 
-            cluster_sum = 0
-            for i_cluster in range(n):
-                cur_val = np.sum(true[label == i_cluster+1])
-                if cur_val > cluster_sum:
-                    cluster_sum = cur_val
-            cluster_null.append(cluster_sum)
+        # Find the largest cluster; a permutation with no cluster contributes 0
+        # (dropping those permutations would inflate the null distribution)
+        cluster_sum = 0
+        for i_cluster in range(n):
+            cur_val = np.sum(true[label == i_cluster+1])
+            if cur_val > cluster_sum:
+                cluster_sum = cur_val
+        cluster_null.append(cluster_sum)
 
     return np.array(cluster_null)
 
@@ -185,3 +186,69 @@ def cluster_correction(rs, ps, r_nulls, alpha=0.05, desc=None, verbose=False):
             # Edit p values to the cluster p values
             cluster_ps[time_inds] = 1 - (sum_val / len(cluster_nulls))
     return cluster_ps
+
+
+def spearman_brown(r, n=2):
+    """Spearman-Brown prophecy: reliability of data n times as long as the halves
+    that produced correlation r (n=2 corrects a split-half r to full-data reliability)."""
+    r = np.asarray(r, dtype=float)
+    return (n * r) / (1 + (n - 1) * r)
+
+
+def resample_indices(n, n_perm=int(5e3), kind='bootstrap'):
+    """Row indices used by bootstrap_gpu ('bootstrap') or perm_gpu ('perm'),
+    generated with the same per-iteration seeds, as an (n_perm, n) array.
+    They depend only on n, so they can be computed once and reused."""
+    g = torch.Generator()
+    inds = np.zeros((n_perm, n), dtype=np.int64)
+    for i in range(n_perm):
+        g.manual_seed(i)
+        if kind == 'bootstrap':
+            inds[i] = torch.squeeze(torch.randint(high=n, size=(n, 1), generator=g)).numpy()
+        else:
+            inds[i] = torch.randperm(n, generator=g).numpy()
+    return inds
+
+
+def batched_pearsonr(x, y):
+    """Pearson r along axis -2 for stacked samples: x, y (..., n, channels) -> (..., channels)."""
+    x = x - x.mean(axis=-2, keepdims=True)
+    y = y - y.mean(axis=-2, keepdims=True)
+    num = (x * y).sum(axis=-2)
+    den = np.sqrt((x ** 2).sum(axis=-2) * (y ** 2).sum(axis=-2))
+    return num / den
+
+
+def sign_flip_test(d, n_flip=10000, seed=0, cluster=True, alpha=0.05):
+    """One-tailed sign-flip permutation test of the group mean against 0 (random
+    effects over participants), optionally cluster-corrected over the last axis.
+
+    d: (n_subj, n_time) per-participant values already relative to chance (e.g.
+    score minus the participant's chance level). Each draw flips the sign of every
+    participant's whole time course (so temporal structure is kept) and takes the
+    mean over participants.
+      n_flip=None  exact: all 2**n_subj sign assignments (20 participants:
+                   1,048,576; smallest p = 1 / 2**20 ~ 9.5e-7)
+      n_flip=k     k random assignments; draw 0 is the identity, so p >= 1 / k
+    Draw 0 is always the observed data. Clusters: time points with p < alpha;
+    cluster mass = sum of the group mean; null = the largest cluster mass of each
+    draw (cluster_correction).
+
+    Returns:
+        mean (n_time,), p (n_time,) (cluster-corrected if cluster), null (n_draw, n_time)
+    """
+    d = np.asarray(d, dtype=float)
+    n_subj = d.shape[0]
+    if n_flip is None:
+        bits = (np.arange(2 ** n_subj)[:, None] >> np.arange(n_subj)) & 1
+        flips = 1.0 - 2.0 * bits                                # row 0 = identity
+    else:
+        rng = np.random.default_rng(seed)
+        flips = rng.choice([-1.0, 1.0], size=(n_flip, n_subj))
+        flips[0] = 1.0
+    null = flips @ d / n_subj                                   # (n_draw, n_time)
+    mean = null[0]
+    p = (null >= mean).sum(axis=0) / len(null)
+    if cluster:
+        p = cluster_correction(mean, p, null.T, alpha=alpha)
+    return mean, p, null

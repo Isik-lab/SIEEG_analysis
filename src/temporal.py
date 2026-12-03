@@ -17,8 +17,19 @@ def find_neighbours(value, df, colname):
 
 
 def smooth(array, window_size=20, step_size=1):
-    kernel = np.ones(window_size) / window_size
-    return np.convolve(array, kernel, mode='full')[::step_size]
+    """Centered moving average (no time shift).
+
+    Each output sample is the mean of the window centered on it (exactly
+    centered for odd window_size; offset by half a sample for even sizes).
+    At the edges, the mean is taken over the samples that exist, so the
+    first/last samples are not pulled toward zero. Output has the same
+    length as the input.
+    """
+    array = np.asarray(array, dtype=float)
+    kernel = np.ones(window_size)
+    total = np.convolve(array, kernel, mode='same')
+    counts = np.convolve(np.ones_like(array), kernel, mode='same')
+    return (total / counts)[::step_size]
 
 
 def resample(time, data, new_sample_rate=10):
