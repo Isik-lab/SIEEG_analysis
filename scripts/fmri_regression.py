@@ -5,7 +5,7 @@ from src import loading, regression, tools, stats
 import torch
 from pathlib import Path
 import numpy as np
-from src.stats import perm_gpu, bootstrap_gpu
+from src.stats import resample_indices
 from src.regression import ridge, feature_scaler, ols, ridge_gcv_batched
 import json
 from tqdm import tqdm
@@ -22,7 +22,7 @@ class fMRIRegression:
         self.n_alphas = args.n_alphas
         self.scoring = args.scoring
         self.n_perm = args.n_perm
-        self.device = 'cuda' if torch.cuda.is_available() else 'cpu'
+        self.device = 'cpu'  # always CPU: a visible GPU changed numerics and broke writing results
         self.out_dir = args.out_dir
         self.eeg_file = args.eeg_file
         self.smoothing = args.smoothing
@@ -86,65 +86,62 @@ class fMRIRegression:
         if type(scores_null) != list: 
             scores_null_df = pd.DataFrame(scores_null.reshape(self.n_perm, -1).transpose(),
                                     columns=[f'null_perm_{i}' for i in range(self.n_perm)])
-            scores_var_df = pd.DataFrame(scores_var.reshape(self.n_perm, -1).transpose(),
-                                    columns=[f'var_perm_{i}' for i in range(self.n_perm)])
             scores_null_df[['fmri_subj_id', 'roi_name', 'time']] = results[['fmri_subj_id', 'roi_name', 'time']]
-            scores_var_df[['fmri_subj_id', 'roi_name', 'time']] = results[['fmri_subj_id', 'roi_name', 'time']]
             scores_null_df.set_index(['fmri_subj_id', 'roi_name', 'time'], inplace=True)
-            scores_var_df.set_index(['fmri_subj_id', 'roi_name', 'time'], inplace=True)
-            results = results.set_index(['fmri_subj_id', 'roi_name', 'time']).join(scores_null_df).join(scores_var_df).reset_index()
+            results = results.set_index(['fmri_subj_id', 'roi_name', 'time']).join(scores_null_df).reset_index()
 
         return results
     
     def standard_regression(self, train, test):
-        #Define y
-        y_train, y_true, group2 = dict_to_tensor(train, test, ['fmri'])
+        """Fit at every time point. With roi_mean and n_perm > 0, also the refit
+        permutation null: the training fMRI is shuffled across training videos
+        (resample_indices, the same shuffles for every participant and time point)
+        and the whole fit is redone. Each shuffle is fit as extra target columns:
+        alpha is chosen per target and the fit has no other coupling between
+        targets, so this equals refitting each shuffle on its own.
 
-        scores, scores_null, scores_var = {}, [], []
-        outer_iterator = tqdm(train['eeg'].keys(), total=len(train['eeg']),
-                              desc=f'Predict fMRI from EEG', leave=True)
-        for time_ind in outer_iterator:
-            # First predict the variance in the fMRI by the EEG and predict the result
+        Returns scores {time: (n_target,)} and, with roi_mean, the null
+        (n_perm, n_target, n_time) ([] without permutations)."""
+        y_train, y_true, _ = dict_to_tensor(train, test, ['fmri'])
+        n_target = y_train.shape[1]
+        n_perm = self.n_perm if self.roi_mean else 0
+        y_fit = y_train
+        if n_perm > 0:
+            perm_inds = resample_indices(y_train.shape[0], n_perm=n_perm, kind='perm')
+            y_fit = torch.cat([y_train] + [y_train[torch.from_numpy(p)] for p in perm_inds], dim=1)
+        y_eval = y_true.repeat(1, 1 + n_perm)
+        alphas = np.logspace(self.alpha_start, self.alpha_stop, self.n_alphas)
+
+        scores, scores_null = {}, []
+        for time_ind in tqdm(train['eeg'].keys(), total=len(train['eeg']),
+                             desc='Predict fMRI from EEG', leave=True):
             X_train, X_test = train['eeg'][time_ind], test['eeg'][time_ind]
-
             if self.scoring == 'r2_score':
                 # deepjuice's TorchRidgeGCV cannot choose alpha by R^2 (its scorer swaps
                 # target and prediction and averages over targets), so R^2 fits use the
                 # corrected ridge: intercept, alpha per target by LOO squared error
                 # (= sklearn RidgeCV), as in the revision code.
-                yhat, _ = ridge_gcv_batched(X_train.cpu().numpy()[None], y_train.cpu().numpy(),
-                                            X_test.cpu().numpy()[None],
-                                            np.logspace(self.alpha_start, self.alpha_stop, self.n_alphas),
-                                            scoring='r2')
-                y_pred = torch.from_numpy(yhat[0]).to(y_true.device, y_true.dtype)
+                yhat, _ = ridge_gcv_batched(X_train.cpu().numpy()[None], y_fit.cpu().numpy(),
+                                            X_test.cpu().numpy()[None], alphas, scoring='r2')
+                y_pred = torch.from_numpy(yhat[0]).to(y_eval.device, y_eval.dtype)
             else:
-                y_pred = ridge(X_train, y_train, X_test,
-                             alpha_start=self.alpha_start,
-                             alpha_stop=self.alpha_stop,
-                             n_alphas=self.n_alphas,
-                             device=self.device,
-                             rotate_x=True)['yhat']
-
-            # Evaluate against y
-            scores[time_ind] = compute_score(y_true, y_pred, score_type=self.scoring,
-                                             adjusted=X_train.size()[1])
-
-            # Compute states 
-            if self.roi_mean and self.n_perm > 0:
-                perm = perm_gpu(y_true, y_pred, n_perm=self.n_perm, score_type=self.scoring,
-                                adjusted=X_train.size()[1])
-                var = bootstrap_gpu(y_true, y_pred, n_perm=self.n_perm, score_type=self.scoring,
-                                    adjusted=X_train.size()[1])
-                scores_null.append(torch.unsqueeze(perm, 2))
-                scores_var.append(torch.unsqueeze(var, 2))
-        if self.roi_mean and self.n_perm > 0:
-            scores_null = torch.cat(scores_null, 2).cpu().detach().numpy()
-            scores_var = torch.cat(scores_var, 2).cpu().detach().numpy()
-            return scores, scores_null, scores_var
-        elif self.roi_mean:
-            return scores, [], []
-        else:
+                # No PCA rotation: with all components kept it is an orthogonal
+                # rotation, which leaves ridge unchanged (checked: same alphas,
+                # predictions within 1e-13)
+                y_pred = ridge(X_train, y_fit, X_test,
+                               alpha_start=self.alpha_start, alpha_stop=self.alpha_stop,
+                               n_alphas=self.n_alphas, device=self.device,
+                               rotate_x=False)['yhat']
+            score = compute_score(y_eval, y_pred, score_type=self.scoring,
+                                  adjusted=X_train.size()[1])
+            scores[time_ind] = score[:n_target]
+            if n_perm > 0:
+                scores_null.append(score[n_target:].reshape(n_perm, n_target).cpu().numpy())
+        if not self.roi_mean:
             return scores
+        if n_perm > 0:
+            scores_null = np.stack(scores_null, axis=2)            # (n_perm, n_target, n_time)
+        return scores, scores_null
 
     def save_df(self, results):
         results.to_parquet(self.out_name, index=False)
@@ -166,8 +163,8 @@ class fMRIRegression:
         train, test = self.split_and_norm(behavior, other_data)
         self.mk_out_dir()
         if self.roi_mean:
-            scores, scores_null, scores_var = self.standard_regression(train, test)
-            results = self.reorganize_results(scores, fmri_meta, time_map, scores_null, scores_var)
+            scores, scores_null = self.standard_regression(train, test)
+            results = self.reorganize_results(scores, fmri_meta, time_map, scores_null)
             print(results.head())
             self.save_df(results)
         else:
@@ -179,11 +176,11 @@ class fMRIRegression:
 def main():
     parser = argparse.ArgumentParser(description='Decoding behavior or fMRI from EEG responses')
     parser.add_argument('--fmri_dir', '-f', type=str, help='fMRI benchmarks directory',
-                        default='/home/emcmaho7/scratch4-lisik3/emcmaho7/SIEEG_analysis/data/interim/ReorganizefMRI')
+                        default='data/interim/ReorganizefMRI')  # original (fracridge) ROIs
     parser.add_argument('--eeg_file', '-e', type=str, help='preprocessed EEG file',
                         default='data/interim/eegPreprocessing/all_trials/sub-06.parquet')
     parser.add_argument('--out_dir', '-o', type=str, help='directory for outputs',
-                        default='/home/emcmaho7/scratch4-lisik3/emcmaho7/SIEEG_analysis/data/interim/fMRIRegression')
+                        default='data/interim/fMRIRegression')
     parser.add_argument('--roi_mean', action=argparse.BooleanOptionalAction, default=True,
                         help='predict the roi mean response instead of voxelwise responses')
     parser.add_argument('--smoothing', action=argparse.BooleanOptionalAction, default=False,
@@ -196,8 +193,8 @@ def main():
                         help='number of log-spaced alphas (0.25-decade steps for -1 to 7)')
     parser.add_argument('--scoring', type=str, default='pearsonr',
                         help='scoring function. Options are pearsonr, r2_score, r2_adj, or explained_variance')     
-    parser.add_argument('--n_perm', type=int, default=5000,
-                        help='the number of permutations for stats')
+    parser.add_argument('--n_perm', type=int, default=1000,
+                        help='number of refit permutations (training fMRI shuffled); only their mean, the chance level, is used')
     args = parser.parse_args()
     fMRIRegression(args).run()
 

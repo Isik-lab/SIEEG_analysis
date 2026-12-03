@@ -1,0 +1,20 @@
+#!/bin/bash
+# ROI decoding (touchstone): original (fracridge) ROIs, Pearson r, deepjuice ridge
+# (alpha by leave-one-out Pearson, logspace(-1, 7, 33)), refit permutation null
+# with 1,000 shuffles of the training fMRI (its mean = each participant's chance).
+#   sbatch --array=1,2,3,4,5,6,8,9,10,11,12,13,14,15,16,17,18,19,20,21 scripts/run_roi_decoding.sbatch
+# Then: python scripts/plot_roi_decoding.py --overwrite -r data/interim/fMRIRegressionTS -o data/interim/PlotROIDecodingTS
+#SBATCH --partition=ou_bcs_normal
+#SBATCH --job-name=roi_decoding_ts
+#SBATCH --time=6:00:00
+#SBATCH --cpus-per-task=8
+#SBATCH --mem=48G
+#SBATCH --output=/orcd/data/ngk/001/users/emaliem/SIEEG_analysis/data/interim/fMRIRegressionTS/logs/sub-%a.out
+set -e
+cd /orcd/data/ngk/001/users/emaliem/SIEEG_analysis_touchstone
+export PYTHONPATH=.:scripts
+export CUDA_VISIBLE_DEVICES=  # CPU only: the same numerics on every node
+PY=/orcd/data/ngk/001/users/emaliem/miniconda3/envs/eeg/bin/python
+S=$(printf "%02d" $SLURM_ARRAY_TASK_ID)
+$PY scripts/fmri_regression.py -e data/interim/eegPreprocessing/all_trials/sub-$S.parquet \
+    -f data/interim/ReorganizefMRI -o data/interim/fMRIRegressionTS --scoring pearsonr --n_perm 1000

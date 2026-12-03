@@ -5,100 +5,69 @@ import seaborn as sns
 import matplotlib.pyplot as plt
 from glob import glob
 from tqdm import tqdm 
-from src.stats import calculate_p, cluster_correction
+from src.stats import group_signflip_stats
 from scipy import ndimage
 from pathlib import Path
 from matplotlib.lines import Line2D
 import shutil
-from src.temporal import bin_time_windows_cut
+from src.temporal import bin_time_windows_cut, smooth
+
+# centered moving average for plotting only (statistics are on unsmoothed data)
+SMOOTH_WINDOW = 11
 
 
-def load_latency(files):
-    #Load data
-    df = []
-    for file in tqdm(files, desc='loading files'):
-        subj_df = pd.read_parquet(file)
-        subj_df['eeg_subj_id'] = file.split('/')[-1].split('_')[0]
-        df.append(subj_df)
-    df = pd.concat(df, ignore_index=True)
-    print('Finished loading files')
-
-    # Add categories for different time windows
-    df['time_window'] = bin_time_windows_cut(df, window_size=50, end_time=500)
-    # Remove time windows before stimulus and after 300 ms
-    df = df.loc[(df.time_window >= 0) & (df.time_window < 350)].reset_index()
-    df['time_window'] = df.time_window.astype('int32')
-
-    #Average across EEG subjects
-    mean_df = df.groupby(['time_window', 'fmri_subj_id', 'roi_name']).mean(numeric_only=True).reset_index()
-    print('Finished mean over EEG subjects')
-
-    #Average across EEG subjects
-    mean_df = df.groupby(['time_window', 'roi_name']).mean(numeric_only=True).reset_index()
-    mean_df = mean_df.dropna().drop(columns=['time']).rename(columns={'value': 'score'})
-    mean_df.reset_index(drop=True, inplace=True)
-    print('Finished mean over EEG subjects')
-
-    ### Group stats###
-    # Variance
-    var_cols = [col for col in mean_df.columns if 'var_perm_' in col]
-    scores_var = mean_df[var_cols].to_numpy()
-    mean_df['low_ci'], mean_df['high_ci'] = np.percentile(scores_var, [2.5, 97.5], axis=1)
-    mean_df.drop(columns=var_cols, inplace=True)
-
-    # P-values
-    null_cols = [col for col in mean_df.columns if 'null_perm_' in col]
-    stats_df = []
-    for _, roi_df in mean_df.groupby('roi_name'):
-        scores_null = roi_df[null_cols].to_numpy().T
-        scores = roi_df['score'].to_numpy().T
-        roi_df['p'] = calculate_p(scores_null, scores, 5000, 'greater')
-        roi_df.drop(columns=null_cols, inplace=True)
-        stats_df.append(roi_df)
-    stats_df = pd.concat(stats_df, ignore_index=True).reset_index(drop=True)
-    return stats_df.rename(columns={'value': 'score'})
+def load_roi_arrays(files):
+    """Per EEG participant, each ROI's score and permutation-null mean, averaged
+    over the fMRI participants. Returns values, null_means (S, R, T), rois, times."""
+    values, null_means, rois, times = [], [], None, None
+    for file in tqdm(sorted(files), desc='loading files'):
+        df = pd.read_parquet(file)
+        null_cols = [c for c in df.columns if c.startswith('null_perm_')]
+        if not null_cols:
+            raise ValueError(f'{file}: no permutation null (run fmri_regression.py with --n_perm > 0)')
+        df['null_mean'] = df[null_cols].to_numpy(dtype=np.float64).mean(axis=1)
+        mean = df.groupby(['roi_name', 'time'])[['value', 'null_mean']].mean()
+        r = mean.index.get_level_values(0).unique().sort_values()
+        t = mean.index.get_level_values(1).unique().sort_values()
+        mean = mean.reindex(pd.MultiIndex.from_product([r, t]))
+        if mean.isna().any().any():
+            raise ValueError(f'{file}: missing ROIs or time points')
+        if rois is None:
+            rois, times = r, t
+        elif not (r.equals(rois) and t.equals(times)):
+            raise ValueError(f'{file}: ROIs or time points differ from the other files')
+        values.append(mean['value'].to_numpy().reshape(len(r), len(t)))
+        null_means.append(mean['null_mean'].to_numpy().reshape(len(r), len(t)))
+    print(f'Loaded {len(values)} EEG participants, {len(rois)} ROIs, {len(times)} time points, '
+          f'{len(null_cols)} permutations')
+    return np.stack(values), np.stack(null_means), rois.to_numpy(), times.to_numpy()
 
 
-def load_timecourse(files):
-    #Load data
-    df = []
-    for file in tqdm(files, desc='loading files'):
-        subj_df = pd.read_parquet(file)
-        subj_df['eeg_subj_id'] = file.split('/')[-1].split('_')[0]
-        df.append(subj_df)
-    df = pd.concat(df, ignore_index=True)
-    print('Finished loading files')
+def load_timecourse(values, null_means, rois, times):
+    """Group statistics for each ROI (src.stats.group_signflip_stats): chance = each
+    EEG participant's permutation-null mean; score = mean over EEG participants of
+    the chance-corrected r; 95% bootstrap CI over EEG participants; one-tailed
+    sign-flip test over EEG participants, cluster-corrected over time."""
+    out = []
+    for i, roi in enumerate(rois):
+        stats = group_signflip_stats(values[:, i], null_means[:, i], cluster=True)
+        out.append(pd.DataFrame({'roi_name': roi, 'time': times, **stats}))
+    return pd.concat(out, ignore_index=True)
 
-    #Average across EEG subjects
-    mean_df = df.groupby(['time', 'fmri_subj_id', 'roi_name']).mean(numeric_only=True).reset_index()
-    print('Finished mean over EEG subjects')
 
-    # Average across fMRI subjects
-    mean_df = df.groupby(['time', 'roi_name']).mean(numeric_only=True).reset_index()
-    mean_df = mean_df.rename(columns={'value': 'score'})
-    print('Finished mean over fMRI subjects')
-    mean_df.sort_values(by=['roi_name', 'time'], inplace=True)
-
-    # Group stats
-    # Variance
-    var_cols = [col for col in mean_df.columns if 'var_perm_' in col]
-    scores_var = mean_df[var_cols].to_numpy()
-    mean_df['low_ci'], mean_df['high_ci'] = np.percentile(scores_var, [2.5, 97.5], axis=1)
-    mean_df.drop(columns=var_cols, inplace=True)
-    # P-values
-    null_cols = [col for col in mean_df.columns if 'null_perm_' in col]
-    stats_df = []
-    for roi_name, roi_df in mean_df.groupby('roi_name'):
-        scores_null = roi_df[null_cols].to_numpy().T
-        scores = roi_df['score'].to_numpy().T
-        ps = calculate_p(scores_null, scores, 5000, 'greater')
-        roi_df['p'] = cluster_correction(scores.T, ps.T, scores_null.T,
-                                            verbose=True,
-                                            desc=f'{roi_name} cluster correction')
-        roi_df.drop(columns=null_cols, inplace=True)
-        stats_df.append(roi_df)
-    stats_df = pd.concat(stats_df, ignore_index=True).reset_index(drop=True) 
-    return stats_df.rename(columns={'value': 'score'})
+def load_latency(values, null_means, rois, times):
+    """The same statistics on 50 ms windows (0-300 ms starts), each the mean over
+    its time points; the sign-flip p-values are not corrected across windows."""
+    windows = bin_time_windows_cut(pd.DataFrame({'time': times}), window_size=50, end_time=500)
+    windows = np.asarray(windows, dtype=float)
+    starts = [w for w in np.unique(windows[~np.isnan(windows)]) if 0 <= w < 350]
+    v = np.stack([values[..., windows == w].mean(axis=-1) for w in starts], axis=-1)
+    n = np.stack([null_means[..., windows == w].mean(axis=-1) for w in starts], axis=-1)
+    out = []
+    for i, roi in enumerate(rois):
+        stats = group_signflip_stats(v[:, i], n[:, i], cluster=False)
+        out.append(pd.DataFrame({'roi_name': roi, 'time_window': np.array(starts, dtype=int), **stats}))
+    return pd.concat(out, ignore_index=True)
 
 
 # Plot the results
@@ -106,13 +75,12 @@ def plot_simple_timecourse(ax, stats_df, colors, title_names):
     order_counter = 0
     stats_pos = -.12
     custom_lines = []
-    smooth_kernel = np.ones(10)/10
     for (_, roi_df), color in zip(stats_df.groupby('roi_name', observed=True), colors):
         order_counter +=1
         alpha = 0.1 if color == 'black' else 0.2
         smoothed_data = {}
         for key in ['low_ci', 'high_ci', 'score']:
-            smoothed_data[key] = np.convolve(roi_df[key], smooth_kernel, mode='same')
+            smoothed_data[key] = smooth(roi_df[key].to_numpy(), window_size=SMOOTH_WINDOW)
 
         ax.fill_between(x=roi_df['time'], 
                     y1=smoothed_data['low_ci'], y2=smoothed_data['high_ci'],
@@ -210,14 +178,13 @@ def plot_full_timecourse(out_file, stats_df, colors, title_names):
 
     order_counter = 0
     custom_lines = []
-    smooth_kernel = np.ones(10)/10
     for iroi, (_, roi_df) in enumerate(stats_df.groupby('roi_name', observed=True)):
         ax, color, roi = axes[iroi], colors[iroi], title_names[iroi]
         order_counter +=1
         alpha = 0.1 if color == 'black' else 0.2
         smoothed_data = {}
         for key in ['score', 'low_ci', 'high_ci']:
-            smoothed_data[key] = np.convolve(roi_df[key], smooth_kernel, mode='same')
+            smoothed_data[key] = smooth(roi_df[key].to_numpy(), window_size=SMOOTH_WINDOW)
 
         ax.fill_between(x=roi_df['time'], 
                     y1=smoothed_data['low_ci'], y2=smoothed_data['high_ci'],
@@ -338,10 +305,11 @@ class PlotROIDecoding:
 
         if self.overwrite or not Path(f'{self.out_dir}/{self.out_csv}').is_file():
             files = glob(f'{self.regression_dir}/*rois.parquet')
-            df_time = load_timecourse(files)
+            arrays = load_roi_arrays(files)
+            df_time = load_timecourse(*arrays)
             df_time.to_csv(f'{self.out_dir}/{self.out_csv}', index=False)
 
-            df_latency = load_latency(files)
+            df_latency = load_latency(*arrays)
             df_latency.to_csv(f'{self.out_dir}/roi_decoding_latency.csv', index=False)
         else:
             df_time = pd.read_csv(f'{self.out_dir}/{self.out_csv}')
@@ -374,13 +342,13 @@ def main():
     parser.add_argument('--overwrite', action=argparse.BooleanOptionalAction, default=False,
                         help='whether to redo the summary statistics')
     parser.add_argument('--final_plot', '-p', type=str,
-                        default='/home/emcmaho7/scratch4-lisik3/emcmaho7/SIEEG_analysis/reports/figures/FinalFigures')
+                        default='reports/figures/FinalFigures')
     parser.add_argument('--out_dir', '-o', type=str, help='directory for outputs',
-                        default='/home/emcmaho7/scratch4-lisik3/emcmaho7/SIEEG_analysis/data/interim/PlotROIDecoding')
+                        default='data/interim/PlotROIDecoding')
     parser.add_argument('--out_csv', type=str, help='output csv',
                         default='roi_decoding_timecourse.csv')
     parser.add_argument('--regression_dir', '-r', type=str, help='directory for input',
-                        default='/home/emcmaho7/scratch4-lisik3/emcmaho7/SIEEG_analysis/data/interim/fMRIRegression')
+                        default='data/interim/fMRIRegression')
     args = parser.parse_args()
     PlotROIDecoding(args).run()
 
