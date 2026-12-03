@@ -13,6 +13,7 @@ class eegReliability:
         self.data_split = args.data_split
         self.n_splits = args.n_splits
         self.seed = args.seed
+        self.drop_unsplittable = args.drop_unsplittable
         if 'u' not in args.sid:
             self.sid = f'sub-{str(int(args.sid)).zfill(2)}'
         else:
@@ -100,6 +101,15 @@ class eegReliability:
 
     def run(self):
         X, video_of_trial, times, channels = self.load_trials()
+        if self.drop_unsplittable:
+            # A video with a single trial left after preprocessing cannot be split
+            # into two halves; leave it out (only with --drop_unsplittable)
+            videos, counts = np.unique(video_of_trial, return_counts=True)
+            drop = videos[counts < 2]
+            if len(drop):
+                print(f'Dropping {len(drop)} video(s) with fewer than 2 trials: {list(drop)}')
+                keep = ~np.isin(video_of_trial, drop)
+                X, video_of_trial = X[keep], video_of_trial[keep]
         print(f'{X.shape[0]} trials, {len(np.unique(video_of_trial))} videos, '
               f'{len(times)} time points, {len(channels)} channels, {self.n_splits} random splits')
         results, channel_results = self.reliability(X, video_of_trial, times, channels)
@@ -114,6 +124,9 @@ def main():
     parser.add_argument('--n_splits', type=int, default=100,
                         help='random split halves of each video\'s trials to average over')
     parser.add_argument('--seed', type=int, default=0, help='seed for the random splits')
+    parser.add_argument('--drop_unsplittable', action='store_true',
+                        help='leave out videos with fewer than 2 trials instead of raising an error '
+                             '(needed for the training set: 4 repetitions per video)')
     parser.add_argument('--out_dir', '-o', type=str, help='output directory',
                         default='data/interim/eegReliability')
     parser.add_argument('--eeg_file', '-e', type=str, help='preprocessed EEG file',

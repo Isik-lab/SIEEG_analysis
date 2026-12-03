@@ -106,22 +106,30 @@ class PlotReliability:
         self.out_dir = args.out_dir 
         self.out_csv = args.out_csv
         self.reliability_dir = args.reliability_dir 
-        self.out_plot = f'{self.reliability_dir}/supplemental_reliability.pdf'
-        self.final_plot = f'{args.final_plot}/supplemental_reliability.pdf'
+        self.data_split = args.data_split
+        if self.data_split == 'test':  # the manuscript figure: names unchanged
+            self.out_plot = f'{self.reliability_dir}/supplemental_reliability.pdf'
+            self.final_plot = f'{args.final_plot}/supplemental_reliability.pdf'
+        else:  # other splits: split-named outputs in PlotReliability, not copied to the figures
+            if self.out_csv == 'reliability.csv':
+                self.out_csv = f'reliability_{self.data_split}.csv'
+            self.out_plot = f'{self.out_dir}/PlotReliability/supplemental_reliability_{self.data_split}.pdf'
+            self.final_plot = None
         Path(f'{self.out_dir}/PlotReliability').mkdir(exist_ok=True, parents=True)
         self.overwrite = args.overwrite 
         print(vars(self))
 
     def run(self):
         if self.overwrite or not Path(f'{self.out_dir}/PlotReliability/{self.out_csv}').is_file():
-            files = glob(f'{self.reliability_dir}/*.parquet')
+            files = glob(f'{self.reliability_dir}/*_set-{self.data_split}.parquet')
             df = load_timecourse(files)
             df.to_csv(f'{self.out_dir}/PlotReliability/{self.out_csv}', index=False)
         else:
             df = pd.read_csv(f'{self.out_dir}/PlotReliability/{self.out_csv}')
 
         plot_reliability(self.out_plot, df)
-        copyfile(self.out_plot, self.final_plot)
+        if self.final_plot is not None:
+            copyfile(self.out_plot, self.final_plot)
 
 
 def main():
@@ -134,6 +142,8 @@ def main():
                         default='data/interim')
     parser.add_argument('--out_csv', type=str, help='output csv',
                         default='reliability.csv')
+    parser.add_argument('--data_split', '-d', type=str, default='test',
+                        help='stimulus set of the eeg_reliability.py outputs (sub-XX_set-<split>.parquet)')
     parser.add_argument('--reliability_dir', '-r', type=str, help='directory for input',
                         default='data/interim/eegReliability')
     args = parser.parse_args()

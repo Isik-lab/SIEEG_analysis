@@ -10,9 +10,9 @@ import pandas as pd
 from src.stats import spearman_brown
 
 
-def load_channel_reliability(channel_dir):
+def load_channel_reliability(channel_dir, data_split='test'):
     """Per-channel split-half r averaged over participants, at each time point."""
-    files = sorted(glob(f'{channel_dir}/*_channels.parquet'))
+    files = sorted(glob(f'{channel_dir}/*_set-{data_split}_channels.parquet'))
     df = []
     for file in files:
         subj_df = pd.read_parquet(file, columns=['time', 'channel', 'r'])
@@ -79,11 +79,14 @@ class PlotReliabilityTopo:
         self.main_window = args.main_window
         self.bin_size = args.bin_size
         self.bin_range = args.bin_range
+        self.data_split = args.data_split
+        # Test-set outputs keep their original names; other splits are tagged
+        self.tag = '' if self.data_split == 'test' else f'_{self.data_split}'
         Path(self.out_dir).mkdir(exist_ok=True, parents=True)
         print(vars(self))
 
     def run(self):
-        df = load_channel_reliability(self.channel_dir)
+        df = load_channel_reliability(self.channel_dir, self.data_split)
         channels = sorted(df.channel.unique())
         info, radius = make_info(channels, self.vhdr)
         sphere = head_sphere(info, radius)
@@ -99,7 +102,7 @@ class PlotReliabilityTopo:
         table = pd.DataFrame({'channel': channels, f'r_sb_{start:.0f}-{end:.0f}ms': main})
         for lo, hi, vals in bins:
             table[f'r_sb_{lo:.0f}-{hi:.0f}ms'] = vals
-        table.to_csv(f'{self.out_dir}/reliability_topo.csv', index=False)
+        table.to_csv(f'{self.out_dir}/reliability_topo{self.tag}.csv', index=False)
 
         # 1) Single topomap for the main window
         vmax = np.nanmax(main)
@@ -109,7 +112,7 @@ class PlotReliabilityTopo:
         cbar.set_label('Reliability (Spearman-Brown $r$)', fontsize=7)
         cbar.ax.tick_params(labelsize=6)
         for ext in ['pdf', 'png']:  # png for the HTML report
-            fig.savefig(f'{self.out_dir}/reliability_topo_{start:.0f}-{end:.0f}ms.{ext}', bbox_inches='tight', dpi=300 if ext == 'png' else 'figure')
+            fig.savefig(f'{self.out_dir}/reliability_topo{self.tag}_{start:.0f}-{end:.0f}ms.{ext}', bbox_inches='tight', dpi=300 if ext == 'png' else 'figure')
         plt.close(fig)
 
         # 2) Time-binned topomaps on a shared color scale
@@ -125,7 +128,7 @@ class PlotReliabilityTopo:
         cbar.set_label('Reliability\n(Spearman-Brown $r$)', fontsize=7)
         cbar.ax.tick_params(labelsize=6)
         for ext in ['pdf', 'png']:  # png for the HTML report
-            fig.savefig(f'{self.out_dir}/reliability_topo_{self.bin_size:.0f}ms_bins.{ext}', bbox_inches='tight', dpi=300 if ext == 'png' else 'figure')
+            fig.savefig(f'{self.out_dir}/reliability_topo{self.tag}_{self.bin_size:.0f}ms_bins.{ext}', bbox_inches='tight', dpi=300 if ext == 'png' else 'figure')
         plt.close(fig)
         print('finished')
 
@@ -134,6 +137,8 @@ def main():
     parser = argparse.ArgumentParser(description='Topographic maps of channel-wise EEG reliability')
     parser.add_argument('--channel_dir', '-c', type=str, default='data/interim/eegReliability/channels',
                         help='directory of per-participant channel reliability parquets')
+    parser.add_argument('--data_split', '-d', type=str, default='test',
+                        help='stimulus set of the channel files (sub-XX_set-<split>_channels.parquet)')
     parser.add_argument('--vhdr', type=str, default='data/raw/SIdyads_EEG/sub-01/sub-01.vhdr',
                         help='BrainVision header with the cap coordinates')
     parser.add_argument('--out_dir', '-o', type=str, default='data/interim/PlotReliability')
