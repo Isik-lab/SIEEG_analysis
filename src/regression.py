@@ -312,6 +312,198 @@ def ridge(X, y,
     return out
 
 
+def ridge_gcv_batched(X_train, y_train, X_test, alphas, scoring='r2', return_coef=False):
+    """Ridge regression with an unpenalized intercept, fit independently for a
+    batch of datasets, with the penalty chosen per batch and target by efficient
+    leave-one-out CV. With scoring='r2' this matches scikit-learn's
+    RidgeCV(fit_intercept=True, alpha_per_target=True) (LOO squared error), as in
+    the corrected ridge of the video_sentence_analysis project. DeepJuice's
+    TorchRidgeCV instead picked alpha by the LOO Pearson r, which ignores scale.
+
+    X and y are centered on the training data (the intercept). One thin SVD per
+    batch, Xc = U S V^T, then every alpha costs only elementwise work:
+        hat matrix      H = U diag(s^2 / (s^2 + a)) U^T + 11^T / n
+        LOO residual    e_i = (y_i - (Hy)_i) / (1 - H_ii)
+        coefficients    b = V diag(s / (s^2 + a)) U^T yc
+    Zero singular values get zero weight, so rank deficiency is harmless.
+
+    Args:
+        X_train (np.ndarray): (batch, n_train, n_features), e.g. one batch per time point
+        y_train (np.ndarray): (n_train, n_targets), shared across the batch
+        X_test (np.ndarray): (batch, n_test, n_features)
+        alphas (np.ndarray): candidate penalties
+        scoring (str): 'r2' chooses the alpha with the lowest LOO squared error
+            (= highest LOO R^2); 'pearsonr' the highest LOO Pearson r
+            (what deepjuice TorchRidgeGCV did with scoring='pearsonr').
+
+        return_coef (bool): also return the fitted weights
+
+    Returns:
+        yhat (np.ndarray): (batch, n_test, n_targets) test predictions
+        best_alpha (np.ndarray): (batch, n_targets) chosen penalties
+        coef (np.ndarray, only with return_coef): (batch, n_features, n_targets)
+            weights at the chosen penalty, in the units of the X and y given
+    """
+    n = X_train.shape[1]
+    x_mean = X_train.mean(axis=1, keepdims=True)              # (B,1,p)
+    y_mean = y_train.mean(axis=0, keepdims=True)              # (1,t)
+    X_train = X_train - x_mean
+    X_test = X_test - x_mean
+    y_train = y_train - y_mean
+    U, s, Vt = np.linalg.svd(X_train, full_matrices=False)  # U (B,n,k) s (B,k) Vt (B,k,p)
+    UTy = np.einsum('bnk,nt->bkt', U, y_train)                # (B,k,t)
+    s2 = s ** 2
+    best_score = np.full((X_train.shape[0], y_train.shape[1]), -np.inf)
+    best_alpha = np.zeros_like(best_score)
+    yhat = np.zeros((X_test.shape[0], X_test.shape[1], y_train.shape[1]))
+    best_coef = np.zeros((X_train.shape[0], X_train.shape[2], y_train.shape[1]))
+    for alpha in alphas:
+        f = s2 / (s2 + alpha)                                  # shrinkage per component
+        Hy = np.einsum('bnk,bkt->bnt', U, f[:, :, None] * UTy)
+        h = np.einsum('bnk,bk->bn', U ** 2, f) + 1 / n         # diag of hat matrix (+ intercept)
+        loo_pred = y_train - (y_train - Hy) / (1 - h)[:, :, None]
+        if scoring == 'r2':
+            score = -((y_train - loo_pred) ** 2).sum(axis=1)
+        elif scoring == 'pearsonr':
+            score = stats.batched_pearsonr(np.broadcast_to(y_train, loo_pred.shape), loo_pred)
+        else:
+            raise ValueError(f'Unknown scoring: {scoring}')
+        better = score > best_score
+        if better.any():
+            coef = np.einsum('bkp,bkt->bpt', Vt, (s / (s2 + alpha))[:, :, None] * UTy)
+            pred = np.einsum('bnp,bpt->bnt', X_test, coef)
+            yhat = np.where(better[:, None, :], pred, yhat)
+            best_coef = np.where(better[:, None, :], coef, best_coef)
+            best_score = np.where(better, score, best_score)
+            best_alpha = np.where(better, alpha, best_alpha)
+    if return_coef:
+        return yhat + y_mean, best_alpha, best_coef
+    return yhat + y_mean, best_alpha
+
+
+def ridge_gcv_torch(X_train, y_train, X_test, alphas, device='cpu', chunk=50000):
+    """ridge_gcv_batched (scoring='r2') for one batch, in torch and chunked over
+    targets: the same model (centering for the intercept, alpha per target by
+    leave-one-out squared error, strict > on ties), for many targets on a GPU.
+
+    Args:
+        X_train (np.ndarray): (n_train, n_features)
+        y_train (np.ndarray): (n_train, n_targets)
+        X_test (np.ndarray): (n_test, n_features)
+
+    Returns:
+        yhat (np.ndarray): (n_test, n_targets); best_alpha (np.ndarray): (n_targets,)
+    """
+    dt = torch.float64
+    to = lambda a: torch.as_tensor(np.ascontiguousarray(a), dtype=dt, device=device)
+    n = X_train.shape[0]
+    x_mean = X_train.mean(axis=0, keepdims=True)
+    U, s, Vt = torch.linalg.svd(to(X_train - x_mean), full_matrices=False)
+    XV = to(X_test - x_mean) @ Vt.T
+    U2, s2 = U ** 2, s ** 2
+    yhat = np.zeros((X_test.shape[0], y_train.shape[1]))
+    best_alpha = np.zeros(y_train.shape[1])
+    for a in range(0, y_train.shape[1], chunk):
+        y = to(y_train[:, a:a + chunk])
+        y_mean = y.mean(0, keepdim=True)
+        UTy = U.T @ (y - y_mean)
+        best = torch.full((y.shape[1],), -torch.inf, dtype=dt, device=device)
+        pred_best = torch.zeros((XV.shape[0], y.shape[1]), dtype=dt, device=device)
+        alpha_best = torch.zeros(y.shape[1], dtype=dt, device=device)
+        for alpha in alphas:
+            f = s2 / (s2 + alpha)
+            h = U2 @ f + 1 / n
+            resid = ((y - y_mean) - U @ (f[:, None] * UTy)) / (1 - h)[:, None]
+            sc = -(resid ** 2).sum(0)
+            better = sc > best
+            if better.any():
+                pred = XV @ ((s / (s2 + alpha))[:, None] * UTy)
+                pred_best = torch.where(better[None], pred, pred_best)
+                alpha_best = torch.where(better, torch.as_tensor(alpha, dtype=dt, device=device), alpha_best)
+                best = torch.where(better, sc, best)
+        yhat[:, a:a + chunk] = (pred_best + y_mean).cpu().numpy()
+        best_alpha[a:a + chunk] = alpha_best.cpu().numpy()
+    return yhat, best_alpha
+
+
+def ridge_gcv_permuted(X_train, y_train, X_test, y_test, alphas, perms,
+                       score='r2', device='cpu', chunk=1000, dtype='float64'):
+    """Permutation null that refits the model: for each permutation, the training
+    targets are shuffled across training stimuli (breaking the X-y pairing), the
+    whole ridge procedure is rerun (centering, leave-one-out alpha choice per
+    target, fit), and the held-out predictions are scored against the real test
+    targets. Same model as ridge_gcv_batched, which is the identity permutation.
+
+    A shuffle only reorders y, so each batch's SVD is computed once and every
+    permutation is just more columns of y.
+
+    Args:
+        X_train (np.ndarray): (batch, n_train, n_features)
+        y_train (np.ndarray): (n_train, n_targets)
+        X_test (np.ndarray): (batch, n_test, n_features)
+        y_test (np.ndarray): (n_test, n_targets)
+        alphas (np.ndarray): candidate penalties
+        perms (np.ndarray): (n_perm, n_train) row orders; the same for every batch
+            (needed for cluster correction across time points)
+        score (str): 'r2' or 'pearsonr' (also used for the alpha choice)
+        device (str): torch device
+        chunk (int): permutations processed together (memory/speed trade-off)
+        dtype (str): 'float64' (default) or 'float32' for the permutation fits
+
+    Returns:
+        null (np.ndarray): (batch, n_targets, n_perm) test scores of the refit models
+    """
+    import torch
+    dt = getattr(torch, dtype)   # float64 by default; float32 is faster on GPUs
+    to = lambda a: torch.as_tensor(np.ascontiguousarray(a), dtype=dt, device=device)
+    n, n_tgt = y_train.shape
+    y_mean = y_train.mean(axis=0, keepdims=True)
+    Yc = to(y_train - y_mean)
+    Yte = to(y_test)
+    ss_tot = ((Yte - Yte.mean(0)) ** 2).sum(0)                       # (t,)
+    perms_t = torch.as_tensor(perms, device=device)
+    n_perm = len(perms)
+    null = np.zeros((X_train.shape[0], n_tgt, n_perm), dtype=np.float32)
+    for b in range(X_train.shape[0]):
+        x_mean = X_train[b].mean(axis=0, keepdims=True)
+        U, s, Vt = torch.linalg.svd(to(X_train[b] - x_mean), full_matrices=False)
+        Xte = to(X_test[b] - x_mean)
+        XV = Xte @ Vt.T                                              # (m,k)
+        U2 = U ** 2
+        s2 = s ** 2
+        for start in range(0, n_perm, chunk):
+            P = perms_t[start:start + chunk]
+            Yp = Yc[P].permute(1, 0, 2).reshape(n, -1)               # (n, p*t), cols (perm, target)
+            UTY = U.T @ Yp                                           # (k, C)
+            best = torch.full((Yp.shape[1],), -torch.inf, dtype=dt, device=device)
+            yhat = torch.zeros((Xte.shape[0], Yp.shape[1]), dtype=dt, device=device)
+            for alpha in alphas:
+                f = s2 / (s2 + alpha)
+                h = U2 @ f + 1 / n                                   # (n,)
+                resid = (Yp - U @ (f[:, None] * UTY)) / (1 - h)[:, None]
+                if score == 'r2':
+                    sc = -(resid ** 2).sum(0)
+                else:
+                    loo = Yp - resid
+                    lc = loo - loo.mean(0)
+                    yc_ = Yp - Yp.mean(0)
+                    sc = (lc * yc_).sum(0) / torch.sqrt((lc ** 2).sum(0) * (yc_ ** 2).sum(0))
+                better = sc > best
+                if better.any():
+                    pred = XV @ ((s / (s2 + alpha))[:, None] * UTY)  # (m, C)
+                    yhat = torch.where(better[None], pred, yhat)
+                    best = torch.where(better, sc, best)
+            yhat = (yhat + to(y_mean).repeat(1, len(P))).reshape(-1, len(P), n_tgt)  # (m, p, t)
+            if score == 'r2':
+                val = 1 - ((Yte[:, None, :] - yhat) ** 2).sum(0) / ss_tot
+            else:
+                yc_ = Yte - Yte.mean(0)
+                pc = yhat - yhat.mean(0)
+                val = (yc_[:, None] * pc).sum(0) / torch.sqrt((yc_ ** 2).sum(0) * (pc ** 2).sum(0))
+            null[b, :, start:start + len(P)] = val.T.cpu().numpy()
+    return null
+
+
 def ols(X_train, y_train, X_test, rotate_x=True):
     """
     Fits an ordinary least squares regression model using torch.linalg.lstsq
@@ -579,3 +771,36 @@ def ols(X_train, y_train, X_test, rotate_x=True):
 #         torch.cuda.empty_cache()
 #     pd.DataFrame(out).to_pickle(f'{out_file_prefix}_roi-decoding.pkl.gz')
 
+
+
+def activation_patterns(X_train, coef):
+    """Activation patterns (Haufe et al., 2014, NeuroImage 87:96-110) of ridge
+    decoders, with the decoded signal scaled to unit variance:
+    cov(X) @ beta / sd(X @ beta) on the training data,
+    (batch, n, p) data and (batch, p, t) weights -> (batch, p, t).
+
+    On z-scored EEG this is each channel's correlation with the decoded signal, so
+    it is bounded, does not depend on how much ridge shrank the weights, and can be
+    averaged over participants (Haufe's var() denominator grows without bound as
+    the weights shrink toward 0). Decoding weights from a backward model mix signal
+    and noise suppression, so a large weight does not mean the channel carries the
+    signal; the pattern is the forward-model equivalent that can be read that way.
+    """
+    Xc = X_train - X_train.mean(axis=1, keepdims=True)
+    n = Xc.shape[1]
+    cov = np.einsum('bnp,bnq->bpq', Xc, Xc) / (n - 1)       # (B,p,p)
+    s_hat = np.einsum('bnp,bpt->bnt', Xc, coef)              # training predictions
+    sd_hat = s_hat.std(axis=1, ddof=1)                        # (B,t)
+    with np.errstate(invalid='ignore', divide='ignore'):
+        return np.einsum('bpq,bqt->bpt', cov, coef) / sd_hat[:, None, :]
+
+
+def channel_correlation(X, z):
+    """Pearson r between every channel and every signal, per batch (time point):
+    X (batch, n, channel), z (batch, n, target) -> (batch, channel, target)."""
+    Xc = X - X.mean(axis=1, keepdims=True)
+    zc = z - z.mean(axis=1, keepdims=True)
+    num = np.einsum('bnc,bnr->bcr', Xc, zc)
+    den = np.sqrt((Xc ** 2).sum(axis=1))[:, :, None] * np.sqrt((zc ** 2).sum(axis=1))[:, None, :]
+    with np.errstate(invalid='ignore', divide='ignore'):
+        return num / den

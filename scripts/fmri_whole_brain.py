@@ -8,12 +8,15 @@ import os
 import nibabel as nib
 import numpy as np
 
+from src.loading import FMRI_DIR, fmri_reference
+
 
 class fMRIWholeBrain:
     def __init__(self, args):
         self.process = 'fMRIWholeBrain'
         self.data_dir = f'{args.top_dir}/data'
         self.out_dir = f'{self.data_dir}/interim/{self.process}'
+        self.fmri_dir = args.fmri_dir if os.path.isabs(args.fmri_dir) else f'{args.top_dir}/{args.fmri_dir}'
         self.n_eeg_samples = 480
         Path(self.out_dir).mkdir(parents=True, exist_ok=True)
 
@@ -43,14 +46,14 @@ class fMRIWholeBrain:
         return pd.read_parquet(f'{self.out_dir}/whole_brain.parquet')
 
     def add_metadata(self, df):
-        meta = pd.read_csv(f'{self.data_dir}/interim/ReorganizefMRI/metadata.csv')
+        meta = pd.read_csv(f'{self.fmri_dir}/metadata.csv')
         return df.merge(meta, on='voxel_id')
 
     def generate_brains_and_save(self, df):
         time_cols = [col for col in df.columns if 'time-' in col]
         for fmri_subj, subj_df in tqdm(df.groupby('subj_id'), desc='fMRI subj loop'):
             fmri_subj_str = str(fmri_subj).zfill(2)
-            reliability_img = nib.load(f'{self.data_dir}/raw/reliability_mask/sub-{fmri_subj_str}_space-T1w_desc-test-fracridge_stat-r_statmap.nii.gz')
+            reliability_img = fmri_reference(self.fmri_dir, fmri_subj, f'{self.data_dir}/raw')
             indices = None
             for time_col in tqdm(time_cols, desc='Time loop'):
                 if indices is None:
@@ -76,6 +79,8 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--top_dir', '-top', type=str,
                          default='/home/emcmaho7/scratch4-lisik3/emcmaho7/SIEEG_analysis')
+    parser.add_argument('--fmri_dir', type=str, default=FMRI_DIR,
+                        help='fMRI tables (relative to top_dir unless absolute)')
     args = parser.parse_args()
     fMRIWholeBrain(args).run()
 

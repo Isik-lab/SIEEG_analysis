@@ -6,42 +6,51 @@ import matplotlib.pyplot as plt
 from glob import glob
 from pathlib import Path
 from tqdm import tqdm
-from src.stats import calculate_p, cluster_correction
+from src.stats import spearman_brown
+from plot_feature_decoding import group_stats
+from src.temporal import smooth
+
+# Centered moving average for plotting (odd length, so no time shift; the edges
+# average only the samples that exist instead of padding with zeros)
+SMOOTH_WINDOW = 11
 from scipy import ndimage
 from matplotlib import gridspec
 from shutil import copyfile
 
 
 def load_timecourse(files):
-    #Load data
-    df = []
-    for file in tqdm(files, desc='loading files'):
-        subj_df = pd.read_parquet(file)
-        subj_df['eeg_subj_id'] = file.split('/')[-1].split('_')[0]
-        df.append(subj_df)
-    df = pd.concat(df, ignore_index=True)
-    print('Finished loading files')
+    """Group statistics on the channel-averaged split-half r, with the same procedure
+    as the feature decoding (plot_feature_decoding.group_stats):
+      score  r minus each participant's permutation-null mean, averaged over
+             participants (the null of a Pearson r is centered on ~0, so this
+             changes r by < 0.001)
+      CI     95% bootstrap over participants
+      test   one-tailed group-mean r against the group-mean null (the same video
+             shuffles for every participant and time point), cluster-corrected
+      null_95  the null's 95th percentile (saved in the CSV, not plotted)
+    Spearman-Brown is then applied to the group values (score, CI, null_95);
+    it is monotonic, so the p-values are unchanged.
+    """
+    values, nulls, times = [], [], None
+    for file in tqdm(sorted(files), desc='loading files'):
+        subj_df = pd.read_parquet(file).sort_values('time')
+        null_cols = [col for col in subj_df.columns if col.startswith('null_perm_')]
+        if times is None:
+            times = subj_df['time'].to_numpy()
+        elif not np.array_equal(times, subj_df['time'].to_numpy()):
+            raise ValueError(f'{file}: time points differ from the other files')
+        values.append(subj_df['r'].to_numpy()[None])                          # (1, T)
+        nulls.append(subj_df[null_cols].to_numpy(dtype=np.float32)[None])      # (1, T, P)
+    values, nulls = np.stack(values), np.stack(nulls)                         # (S,1,T), (S,1,T,P)
+    print(f'Loaded {values.shape[0]} participants, {nulls.shape[-1]} permutations')
 
-    #Average across EEG subjects
-    mean_df = df.groupby(['time']).mean(numeric_only=True).reset_index()
-    print('Finished mean over EEG subjects')
-
-    # Group stats
-    # Variance
-    var_cols = [col for col in mean_df.columns if 'var_perm_' in col]
-    scores_var = mean_df[var_cols].to_numpy()
-    mean_df['low_ci'], mean_df['high_ci'] = np.percentile(scores_var, [2.5, 97.5], axis=1)
-    mean_df.drop(columns=var_cols, inplace=True)
-
-    # P-values
-    null_cols = [col for col in mean_df.columns if 'null_perm_' in col]
-    scores_null = mean_df[null_cols].to_numpy().T
-    scores = mean_df['r'].to_numpy().T
-    ps = calculate_p(scores_null, scores, 5000, 'greater')
-    mean_df['p'] = cluster_correction(scores.T, ps.T, scores_null.T,
-                                      verbose=True,
-                                      desc=f'cluster correction')
-    return mean_df.drop(columns=null_cols)
+    stats = group_stats(values, nulls, cluster=True)
+    mean_df = pd.DataFrame({'time': times, 'r': stats['score'][0], 'raw_r': stats['raw_r2'][0],
+                            'low_ci': stats['low_ci'][0], 'high_ci': stats['high_ci'][0],
+                            'null_95': stats['null_95'][0], 'p': stats['p'][0]})
+    for col in ['r', 'low_ci', 'high_ci', 'null_95']:
+        mean_df[f'{col}_sb'] = spearman_brown(mean_df[col])
+    return mean_df
 
 
 # Plot the results
@@ -53,14 +62,14 @@ def plot_reliability(out_file, df):
 
     smoothed_data = {}
     for key in ['low_ci', 'high_ci', 'r']:
-        smoothed_data[key] = np.convolve(df[key], np.ones(10)/10, mode='same')
+        smoothed_data[key] = smooth(df[f'{key}_sb'].to_numpy(), window_size=SMOOTH_WINDOW)
 
     ax.fill_between(x=df['time'], 
                 y1=smoothed_data['low_ci'], y2=smoothed_data['high_ci'],
                 edgecolor=None, color='black', alpha=0.1, 
                 zorder=0)
     ax.plot(df['time'], smoothed_data['r'],
-            color='black', zorder=1,
+            color='black', zorder=2,
             linewidth=1.5)
     
     ymin, ymax = ax.get_ylim()
@@ -80,7 +89,7 @@ def plot_reliability(out_file, df):
                 linewidth=1, zorder=0)
     ax.hlines(y=0, xmin=-200, xmax=1000, colors='grey',
                 linewidth=1, zorder=0)
-    ax.set_ylabel('Correlation ($r$)')
+    ax.set_ylabel('Reliability (Spearman-Brown $r$)')
     ax.set_xlabel('Time (ms)')
     ax.tick_params(axis='x', labelsize=8)
     ax.spines[['right', 'top']].set_visible(False)
@@ -88,6 +97,7 @@ def plot_reliability(out_file, df):
     
     plt.tight_layout()
     plt.savefig(out_file)
+    plt.savefig(Path(out_file).with_suffix('.png'), dpi=300)  # for the HTML report
 
 
 class PlotReliability:

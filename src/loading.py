@@ -185,3 +185,27 @@ def load_decoding_files(path, file_pattern, targets):
             df = df.groupby(['time_id', 'targets']).mean(numeric_only=True).reset_index()
         out.append(df)
     return pd.concat(out)
+
+
+# fMRI tables: the re-processed GLMsingle data (mcmahon_2023_curbio sieeg_legacy, v2) by default;
+# pass --fmri_dir data/interim/ReorganizefMRI for the original fracridge tables.
+FMRI_DIR = 'data/interim/ReorganizefMRI_glmsingle'
+
+
+def fmri_reference(fmri_dir, subj, raw_dir='data/raw'):
+    """Reference image (affine/shape) for rebuilding volumes from metadata i/j/k_index.
+
+    The GLMsingle tables ship their own grid in <fmri_dir>/reliability_mask/; the old
+    fracridge tables use data/raw/reliability_mask/.
+    """
+    import nibabel as nib
+    subj = str(subj).zfill(2)
+    new = Path(f'{fmri_dir}/reliability_mask/sub-{subj}_space-T1w_desc-test-glmsingle_stat-r_statmap.nii.gz')
+    if new.exists():
+        return nib.load(new)
+    return nib.load(f'{raw_dir}/reliability_mask/sub-{subj}_space-T1w_desc-test-fracridge_stat-r_statmap.nii.gz')
+
+
+def fmri_fs_dir(fmri_dir, raw_dir='data/raw'):
+    """FreeSurfer subjects dir matching the fMRI grid (<fmri_dir>/freesurfer if present)."""
+    return f'{fmri_dir}/freesurfer' if Path(f'{fmri_dir}/freesurfer').exists() else f'{raw_dir}/freesurfer'

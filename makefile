@@ -8,7 +8,7 @@ features := alexnet moten expanse object agent_distance facingness joint_action 
 videos=$(project_folder)/data/raw/videos_3000ms
 motion_energy=$(project_folder)/data/interim/MotionEnergyActivations
 alexnet=$(project_folder)/data/interim/AlexNetActivations
-fmri_data=$(project_folder)/data/interim/ReorganizefMRI
+fmri_data=$(project_folder)/data/interim/ReorganizefMRI_glmsingle
 
 matlab_eeg_path=$(project_folder)/data/interim/SIdyads_EEG
 eeg_preprocess=$(project_folder)/data/interim/eegPreprocessing
@@ -122,6 +122,13 @@ python $(project_folder)/scripts/back_to_back.py -e $(eeg_preprocess)/all_trials
 	done; \
 	done
 	touch $(back_to_back)/.done
+
+
+#Repeated CV over all videos (single-trial training), features and ROIs together, with
+#5000-shuffle nulls: prep (CPU) -> fit (GPU, participants x repeats) -> merge (CPU)
+#Outputs: data/interim/{FeatureRegressionCV,fMRIRegressionCV,FeatureBetasCV,ROIBetasCV}
+cv_decoding:
+	cd $(project_folder) && scripts/submit_cv_decoding.sh
 
 
 #Compute EEG feature regression
@@ -243,7 +250,7 @@ $(feature_plotting)/.plotted:
 #SBATCH --cpus-per-task=12\n\
 ml anaconda\n\
 conda activate eeg\n\
-python $(project_folder)/scripts/plot_roi_decoding.py --overwrite" | sbatch
+python $(project_folder)/scripts/plot_feature_decoding.py --overwrite" | sbatch
 	touch $(feature_plotting)/.plotted
 
 

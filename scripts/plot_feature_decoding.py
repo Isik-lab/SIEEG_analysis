@@ -1,376 +1,300 @@
+"""Group statistics and plots for the EEG feature decoding (feature_regression.py).
+
+Plotted value: chance-corrected R^2 -- each participant's held-out R^2 minus the
+mean of that participant's refit permutation null (training ratings shuffled
+across training videos, whole model refit). With no information in the EEG it
+is ~0 whatever the train/test difference in mean rating, which costs the real
+and the shuffled fits alike.
+
+Statistics:
+  CI    95% bootstrap over participants (the same resamples at every time point)
+  test  one-tailed: group-mean R^2 against the group-mean refit null (the same
+        shuffles for every participant and time point); cluster-corrected over
+        time for the time course, uncorrected for the 50 ms windows. The null's
+        95th percentile is saved in the CSV (null_95) but not plotted.
+"""
 import argparse
-import pandas as pd
-import numpy as np
-import seaborn as sns 
-import matplotlib.pyplot as plt
-from glob import glob
-from tqdm import tqdm 
-from src.stats import calculate_p, cluster_correction
-from scipy import ndimage
-from pathlib import Path
-import os
-from matplotlib.lines import Line2D
 import shutil
-from src.temporal import bin_time_windows_cut
+from glob import glob
+from pathlib import Path
+
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+import seaborn as sns
+from matplotlib.lines import Line2D
+from scipy import ndimage
+from tqdm import tqdm
+
+from src.stats import calculate_p, cluster_correction
+from src.temporal import smooth
+
+# Centered moving average for plotting (odd length, so no time shift; the edges
+# average only the samples that exist instead of padding with zeros)
+SMOOTH_WINDOW = 11
+Y_LABEL = 'Chance-corrected $R^2$'
+LATENCY_WINDOWS = [(lo, lo + 50) for lo in range(0, 350, 50)]
 
 
-def load_latency(files):
-    #Load data
-    df = []
-    for file in tqdm(files, desc='loading files'):
-        subj_df = pd.read_parquet(file)
-        subj_df['eeg_subj_id'] = file.split('/')[-1].split('_')[0]
-        df.append(subj_df)
-    df = pd.concat(df, ignore_index=True)
-    print('Finished loading files')
-
-    # Add categories for different time windows
-    df['time_window'] = bin_time_windows_cut(df, window_size=50, end_time=500)
-    # Remove time windows before stimulus and after 300 ms
-    df = df.loc[(df.time_window >= 0) & (df.time_window < 350)].reset_index()
-    df['time_window'] = df.time_window.astype('int32')
-
-    #Average across EEG subjects
-    mean_df = df.groupby(['time_window', 'feature']).mean(numeric_only=True).reset_index()
-    mean_df = mean_df.dropna().drop(columns=['time']).rename(columns={'value': 'score'})
-    mean_df.reset_index(drop=True, inplace=True)
-    print('Finished mean over EEG subjects')
-
-    ### Group stats###
-    # Variance
-    var_cols = [col for col in mean_df.columns if 'var_perm_' in col]
-    scores_var = mean_df[var_cols].to_numpy()
-    mean_df['low_ci'], mean_df['high_ci'] = np.percentile(scores_var, [2.5, 97.5], axis=1)
-    mean_df.drop(columns=var_cols, inplace=True)
-
-    # P-values
-    null_cols = [col for col in mean_df.columns if 'null_perm_' in col]
-    stats_df = []
-    for _, feature_df in mean_df.groupby('feature'):
-        scores_null = feature_df[null_cols].to_numpy().T
-        scores = feature_df['score'].to_numpy().T
-        feature_df['p'] = calculate_p(scores_null, scores, 5000, 'greater')
-        feature_df.drop(columns=null_cols, inplace=True)
-        stats_df.append(feature_df)
-    stats_df = pd.concat(stats_df, ignore_index=True).reset_index(drop=True)
-    return stats_df.rename(columns={'value': 'score'})
+def load_subject_arrays(files):
+    """Per-participant scores (S, F, T) and refit nulls (S, F, T, P)."""
+    values, nulls, subjects = [], [], []
+    features = times = None
+    for file in tqdm(sorted(files), desc='loading files'):
+        df = pd.read_parquet(file)
+        null_cols = [c for c in df.columns if c.startswith('null_perm_')]
+        df = df.sort_values(['feature', 'time'])
+        f_names = df.feature.unique()
+        t_vals = df.time.unique()
+        if features is None:
+            features, times = f_names, t_vals
+        elif not (np.array_equal(features, f_names) and np.array_equal(times, t_vals)):
+            raise ValueError(f'{file}: features or time points differ from the other files')
+        shape = (len(features), len(times))
+        values.append(df['value'].to_numpy().reshape(shape))
+        nulls.append(df[null_cols].to_numpy(dtype=np.float32).reshape(shape + (len(null_cols),)))
+        subjects.append(Path(file).name.split('_')[0])
+    print(f'Loaded {len(subjects)} participants, {len(features)} features, '
+          f'{len(times)} time points, {nulls[0].shape[-1]} permutations')
+    return np.stack(values), np.stack(nulls), list(features), times, subjects
 
 
-def load_timecourse(files):
-    #Load data
-    df = []
-    for file in tqdm(files, desc='loading files'):
-        subj_df = pd.read_parquet(file)
-        subj_df['eeg_subj_id'] = file.split('/')[-1].split('_')[0]
-        df.append(subj_df)
-    df = pd.concat(df, ignore_index=True)
-    print('Finished loading files')
+def group_stats(values, nulls, cluster, n_boot=5000, seed=0):
+    """values (S, F, X), nulls (S, F, X, P) -> dict of (F, X) arrays."""
+    n_subj = values.shape[0]
+    subj_null_mean = nulls.mean(axis=-1)                       # (S, F, X)
+    corrected = values - subj_null_mean                        # (S, F, X)
+    score = corrected.mean(axis=0)                             # (F, X)
+    group_null = nulls.mean(axis=0)                            # (F, X, P)
+    null_corrected = group_null - subj_null_mean.mean(axis=0)[..., None]
 
-    #Average across EEG subjects
-    mean_df = df.groupby(['time', 'feature']).mean(numeric_only=True).reset_index()
-    print('Finished mean over EEG subjects')
-    # Group stats
-    # Variance
-    var_cols = [col for col in mean_df.columns if 'var_perm_' in col]
-    scores_var = mean_df[var_cols].to_numpy()
-    mean_df['low_ci'], mean_df['high_ci'] = np.percentile(scores_var, [2.5, 97.5], axis=1)
-    mean_df.drop(columns=var_cols, inplace=True)
-    # P-values
-    null_cols = [col for col in mean_df.columns if 'null_perm_' in col]
-    stats_df = []
-    for feature, feature_df in mean_df.groupby('feature'):
-        scores_null = feature_df[null_cols].to_numpy().T
-        scores = feature_df['value'].to_numpy().T
-        ps = calculate_p(scores_null, scores, 5000, 'greater')
-        feature_df['p'] = cluster_correction(scores.T, ps.T, scores_null.T,
-                                            verbose=True,
-                                            desc=f'{feature} cluster correction')
-        feature_df.drop(columns=null_cols, inplace=True)
-        stats_df.append(feature_df)
-    stats_df = pd.concat(stats_df, ignore_index=True).reset_index(drop=True)
-    return stats_df.rename(columns={'value': 'score'})
+    # Bootstrap over participants: resample counts -> weighted means
+    rng = np.random.default_rng(seed)
+    counts = np.zeros((n_boot, n_subj))
+    np.add.at(counts, (np.repeat(np.arange(n_boot), n_subj),
+                       rng.integers(n_subj, size=n_boot * n_subj)), 1)
+    boot = np.einsum('bs,sfx->bfx', counts, corrected) / n_subj
+    low_ci, high_ci = np.percentile(boot, [2.5, 97.5], axis=0)
+
+    n_perm = nulls.shape[-1]
+    p = np.zeros_like(score)
+    for f in range(score.shape[0]):
+        ps = calculate_p(null_corrected[f].T, score[f], n_perm, 'greater')
+        if cluster:
+            ps = cluster_correction(score[f], ps, null_corrected[f])
+        p[f] = ps
+    return {'score': score, 'raw_r2': values.mean(axis=0), 'low_ci': low_ci,
+            'high_ci': high_ci, 'null_95': np.percentile(null_corrected, 95, axis=-1), 'p': p}
 
 
-def plot_simple_timecourse(ax, stats_df, colors, title_names):
-    order_counter = 0
-    stats_pos = -.12
-    custom_lines = []
-    smooth_kernel = np.ones(10)/10
-    for (_, feature_df), color in zip(stats_df.groupby('feature', observed=True), colors):
-        order_counter +=1
-        alpha = 0.1 if color == 'black' else 0.2
-        smoothed_data = {}
-        for key in ['low_ci', 'high_ci', 'score']:
-            smoothed_data[key] = np.convolve(feature_df[key], smooth_kernel, mode='same')
+def stats_to_df(stats, features, x, x_name):
+    n_f, n_x = stats['score'].shape
+    out = pd.DataFrame({'feature': np.repeat(features, n_x), x_name: np.tile(x, n_f)})
+    for key, arr in stats.items():
+        out[key] = arr.ravel()
+    return out
 
-        ax.fill_between(x=feature_df['time'], 
-                    y1=smoothed_data['low_ci'], y2=smoothed_data['high_ci'],
-                    edgecolor=None, color=color, alpha=alpha, 
-                    zorder=order_counter)
-        order_counter +=1
-        ax.plot(feature_df['time'], smoothed_data['score'],
-                color=color, zorder=order_counter,
-                linewidth=1.5)
-        custom_lines.append(Line2D([0], [0], color=color, lw=2))
 
-        label, n = ndimage.label(feature_df['p'] < 0.05)
-        onset = None
-        for icluster in range(1, n+1):
-            time_cluster = feature_df['time'].to_numpy()[label == icluster]
-            if onset is None:
-                onset = time_cluster.min()
-                ax.text(x=time_cluster.min(), 
-                        y=stats_pos+0.005,
-                        s=f'{onset:.0f} ms',
-                        fontsize=6)
-            ax.hlines(y=stats_pos, xmin=time_cluster.min(),
-                    xmax=time_cluster.max(),
-                    color=color, zorder=0, linewidth=1.5)
-        stats_pos -= 0.03
+def load_timecourse(values, nulls, features, times):
+    return stats_to_df(group_stats(values, nulls, cluster=True), features, times, 'time')
 
-    ax.legend(custom_lines, title_names,
-              loc='upper right', fontsize=8,
-              handlelength=1,  # Length of legend lines
-              handleheight=1)  # Height of legend lines (for markers)
-    ymin, ymax = ax.get_ylim()
+
+def load_latency(values, nulls, features, times):
+    masks = [(times >= lo) & (times < hi) for lo, hi in LATENCY_WINDOWS]
+    v = np.stack([values[..., m].mean(axis=-1) for m in masks], axis=-1)      # (S, F, W)
+    n = np.stack([nulls[:, :, m].mean(axis=2) for m in masks], axis=2)        # (S, F, W, P)
+    windows = np.array([lo for lo, _ in LATENCY_WINDOWS])
+    return stats_to_df(group_stats(v, n, cluster=False), features, windows, 'time_window')
+
+
+def draw_timecourse(ax, feature_df, color, sig_y, onset_y, band_alpha=0.2, onset_label=True):
+    smoothed = {key: smooth(feature_df[key].to_numpy(), window_size=SMOOTH_WINDOW)
+                for key in ['low_ci', 'high_ci', 'score']}
+    t = feature_df['time'].to_numpy()
+    ax.fill_between(t, smoothed['low_ci'], smoothed['high_ci'],
+                    edgecolor=None, color=color, alpha=band_alpha, zorder=1)
+    ax.plot(t, smoothed['score'], color=color, linewidth=1.5, zorder=3)
+    label, n = ndimage.label(feature_df['p'].to_numpy() < 0.05)
+    for icluster in range(1, n + 1):
+        cluster_t = t[label == icluster]
+        if icluster == 1 and onset_label:
+            ax.text(cluster_t.min(), onset_y, f'{cluster_t.min():.0f} ms', fontsize=6)
+        ax.hlines(y=sig_y, xmin=cluster_t.min(), xmax=cluster_t.max(),
+                  color=color, zorder=0, linewidth=1.5)
+
+
+def finish_time_axis(ax, ymin, ymax):
     ax.set_xlim([-200, 1000])
-    ax.vlines(x=[0, 500], ymin=ymin, ymax=ymax,
-                linestyles='dashed', colors='grey',
-                linewidth=1, zorder=0)
-    ax.hlines(y=0, xmin=-200, xmax=1000, colors='grey',
-                linewidth=1, zorder=0)
-    ax.set_ylabel('Prediction ($r$)')
-    ax.set_xlabel('Time (ms)')
-    ax.tick_params(axis='x', labelsize=8)
+    ax.vlines(x=[0, 500], ymin=ymin, ymax=ymax, linestyles='dashed', colors='grey',
+              linewidth=1, zorder=0)
+    ax.hlines(y=0, xmin=-200, xmax=1000, colors='grey', linewidth=1, zorder=0)
     ax.spines[['right', 'top']].set_visible(False)
     ax.set_ylim([ymin, ymax])
 
-def plot_simple_latency(ax, stats_df, colors, title_names, jitter_size=12,
-                        xmin=0, xmax=300, x_padding=10):
-    order_counter = -1
-    jitter = -1 * jitter_size
-    for (_, feature_df), (label, color) in zip(stats_df.groupby('feature', observed=True), zip(title_names, colors)):
-        order_counter +=1
-        ax.vlines(x=feature_df['time_window']+jitter, 
-                    ymin=feature_df['low_ci'], ymax=feature_df['high_ci'],
-                    color=color,
-                    zorder=order_counter)
-        order_counter +=1
-        ax.scatter(feature_df['time_window']+jitter, feature_df['score'],
-                   color=color, zorder=order_counter, s=15)
-        
-        sigs = feature_df['high_ci'][feature_df['p'] < 0.05] + 0.02
-        sigs_time = feature_df['time_window'][feature_df['p'] < 0.05] + (jitter-2.5)
-        for sig, sig_time in zip(sigs, sigs_time):
-            ax.text(sig_time, sig, '*', fontsize='small')
-        jitter += jitter_size
 
-    ymin, ymax = ax.get_ylim()
-    ax.set_xlim([xmin-jitter_size-x_padding, xmax+jitter_size+x_padding])
-    ax.set_xlabel('Time bin (ms)')
-    ax.set_xticks(list(np.arange(xmin, xmax+1, step=50)))
-    ax.tick_params(axis='x', labelsize=8)
-    ax.spines[['right', 'top', 'bottom']].set_visible(False)
-    ax.hlines(y=0, xmin=xmin-jitter_size-x_padding, xmax=xmax+jitter_size+x_padding,
-              color='grey', zorder=0, linewidth=1)
-    ax.hlines(y=ymin, xmin=xmin-jitter_size-x_padding, xmax=xmax+jitter_size+x_padding,
-              color='black', zorder=0, linewidth=2)
-    ax.set_ylim([ymin, ymax])
+def y_limits(stats_df, n_sig_rows=1):
+    lo = stats_df['low_ci'].min()
+    hi = stats_df['high_ci'].max()
+    rng = hi - lo
+    return lo - (0.06 + 0.05 * n_sig_rows) * rng, hi + 0.05 * rng, rng
 
 
-# Plot the results
-def plot_simple(out_file, df_time, df_latency, colors, title_names): 
+def plot_simple(out_file, stats_df, colors, title_names):
     sns.set_context(context='paper')
     _, ax = plt.subplots(1, 1, figsize=(7.5, 3))
-                            #  width_ratios=[7, 3],
-                            #  sharey=True)
-    plot_simple_timecourse(ax, df_time, colors, title_names)
-    # plot_simple_latency(axes[1], df_latency, colors, title_names)
+    groups = list(stats_df.groupby('feature', observed=True))
+    ymin, ymax, rng = y_limits(stats_df, n_sig_rows=len(groups))
+    sig_y = ymin + 0.03 * rng
+    for (_, feature_df), color in zip(groups, colors):
+        draw_timecourse(ax, feature_df, color, sig_y, sig_y + 0.01 * rng)
+        sig_y += 0.05 * rng
+    ax.legend([Line2D([0], [0], color=c, lw=2) for c in colors], title_names,
+              loc='upper right', fontsize=8, handlelength=1, handleheight=1)
+    finish_time_axis(ax, ymin, ymax)
+    ax.set_ylabel(Y_LABEL)
+    ax.set_xlabel('Time (ms)')
+    ax.tick_params(axis='x', labelsize=8)
     plt.tight_layout()
-    # plt.subplots_adjust(wspace=0.15)
-    # fig.text(0.01, .95, 'A', ha='center', fontsize=12)
-    # fig.text(0.7, .95, 'B', ha='center', fontsize=12)
     plt.savefig(out_file)
+    plt.close()
 
 
-def plot_full_timecourse(out_file, stats_df, colors, title_names):
-    _, axes = plt.subplots(4, 2, figsize=(7.5, 7.5), sharex=True, sharey=True)
+def plot_full_timecourse(out_file, stats_df, colors, title_names, suptitle=None):
+    groups = list(stats_df.groupby('feature', observed=True))
+    ncols = min(2, len(groups))
+    nrows = int(np.ceil(len(groups) / ncols))
+    _, axes = plt.subplots(nrows, ncols, figsize=(3.75 * ncols, 1.875 * nrows + 0.4 * (nrows == 1)),
+                           sharex=True, sharey=True, squeeze=False)
     axes = axes.flatten()
-    ymin, ymax = -0.15, 0.425
-
-    order_counter = 0
-    custom_lines = []
-    smooth_kernel = np.ones(10)/10
-    for ifeature, (_, feature_df) in enumerate(stats_df.groupby('feature', observed=True)):
-        ax, color, feature = axes[ifeature], colors[ifeature], title_names[ifeature]
-        order_counter +=1
-        alpha = 0.1 if color == 'black' else 0.2
-        alpha += 0.2 if color == '#F5DD40' else 0
-        smoothed_data = {}
-        for key in ['low_ci', 'high_ci', 'score']:
-            smoothed_data[key] = np.convolve(feature_df[key], smooth_kernel, mode='same')
-
-        ax.fill_between(x=feature_df['time'], 
-                    y1=smoothed_data['low_ci'], y2=smoothed_data['high_ci'],
-                    edgecolor=None, color=color, alpha=alpha, 
-                    zorder=order_counter)
-        order_counter +=1
-        ax.plot(feature_df['time'], smoothed_data['score'],
-                color=color, zorder=order_counter,
-                linewidth=1.5)
-        custom_lines.append(Line2D([0], [0], color=color, lw=2))
-
-        label, n = ndimage.label(feature_df['p'] < 0.05)
-        onset = None
-        for icluster in range(1, n+1):
-            time_cluster = feature_df['time'].to_numpy()[label == icluster]
-            if onset is None:
-                onset = time_cluster.min()
-                ax.text(x=time_cluster.min(), 
-                        y=ymin+((ymax-ymin)*0.065),
-                        s=f'{onset:.0f} ms',
-                        fontsize=6)
-            ax.hlines(y=ymin+((ymax-ymin)*0.05),
-                      xmin=time_cluster.min(),
-                      xmax=time_cluster.max(),
-                      color=color, zorder=0, linewidth=1.5)
-
-        ax.set_title(feature)
-        ax.set_xlim([-200, 1000])
-        ax.vlines(x=[0, 500], ymin=ymin, ymax=ymax,
-                    linestyles='dashed', colors='grey',
-                    linewidth=1, zorder=0)
-        ax.hlines(y=0, xmin=-200, xmax=1000, colors='grey',
-                    linewidth=1, zorder=0)
-        ax.spines[['right', 'top']].set_visible(False)
-        ax.set_ylim([ymin, ymax])
+    ymin, ymax, rng = y_limits(stats_df)
+    for ifeature, (_, feature_df) in enumerate(groups):
+        ax, color = axes[ifeature], colors[ifeature]
+        band_alpha = 0.1 if color == 'black' else 0.2
+        draw_timecourse(ax, feature_df, color, ymin + 0.05 * rng, ymin + 0.065 * rng, band_alpha)
+        ax.set_title(title_names[ifeature])
+        finish_time_axis(ax, ymin, ymax)
         if ifeature % 2 == 0:
-            ax.set_ylabel('Prediction ($r$)')
-
-        if ifeature >= 6:
+            ax.set_ylabel(Y_LABEL)
+        if ifeature >= len(groups) - 2:
             ax.set_xlabel('Time (ms)')
-
+    for ax in axes[len(groups):]:
+        ax.axis('off')
+    if suptitle:
+        plt.suptitle(suptitle)
     plt.tight_layout()
-    plt.savefig(out_file)
+    plt.savefig(out_file, dpi=300)  # dpi only affects the png
+    plt.close()
 
 
-def plot_full_latency(out_file, stats_df, colors, title_names):
+def plot_full_latency(out_file, stats_df, colors, title_names, suptitle=None):
     _, ax = plt.subplots(figsize=(7.5, 3))
-    order_counter = -1
     jitter = -17
     xmin, xmax = -25, 325
-    for (_, feature_df), (label, color) in zip(stats_df.groupby('feature', observed=True), zip(title_names, colors)):
-        order_counter +=1
-        ax.vlines(x=feature_df['time_window']+jitter, 
-                    ymin=feature_df['low_ci'], ymax=feature_df['high_ci'],
-                    color=color,
-                    zorder=order_counter)
-        order_counter +=1
-        ax.scatter(feature_df['time_window']+jitter, feature_df['score'], s=20,
-                    color=color, zorder=order_counter, label=label)
-        
-        sigs = feature_df['high_ci'][feature_df['p'] < 0.05] + 0.02
-        sigs_time = feature_df['time_window'][feature_df['p'] < 0.05] + (jitter-1.75)
-        for sig, sig_time in zip(sigs, sigs_time):
-            ax.text(sig_time, sig, '*', fontsize='x-small')
+    star_offset = 0.03 * (stats_df['high_ci'].max() - stats_df['low_ci'].min())
+    for i, ((_, feature_df), (label, color)) in enumerate(
+            zip(stats_df.groupby('feature', observed=True), zip(title_names, colors))):
+        x = feature_df['time_window'] + jitter
+        ax.vlines(x=x, ymin=feature_df['low_ci'], ymax=feature_df['high_ci'], color=color, zorder=2 * i)
+        ax.scatter(x, feature_df['score'], s=20, color=color, zorder=2 * i + 1, label=label)
+        sig = feature_df['p'] < 0.05
+        for y, xs in zip(feature_df['high_ci'][sig] + star_offset, x[sig] - 1.75):
+            ax.text(xs, y, '*', fontsize='x-small')
         jitter += 5
-
-
     ax.legend(bbox_to_anchor=(1.05, .9), loc='upper left')
     ymin, ymax = ax.get_ylim()
     ax.set_xlim([xmin, xmax])
-    ax.set_ylabel('Prediction ($r$)')
+    ax.set_ylabel(Y_LABEL)
     ax.set_xlabel('Time bin (ms)')
-    ax.set_xticks([0, 50, 100, 150, 200, 250, 300])
-    ax.set_xticklabels(['0-50', '50-100', '100-150', '150-200', '200-250', '250-300', '300-350'])
+    ax.set_xticks([lo for lo, _ in LATENCY_WINDOWS])
+    ax.set_xticklabels([f'{lo}-{hi}' for lo, hi in LATENCY_WINDOWS])
     ax.tick_params(axis='x', labelsize=8)
     ax.spines[['right', 'top', 'bottom']].set_visible(False)
-    ax.hlines(y=0, xmin=xmin, xmax=xmax,
-              color='gray', zorder=0, linewidth=1)
-    ax.hlines(y=ymin, xmin=xmin, xmax=xmax,
-              color='black', zorder=0, linewidth=2)
+    ax.hlines(y=0, xmin=xmin, xmax=xmax, color='gray', zorder=0, linewidth=1)
+    ax.hlines(y=ymin, xmin=xmin, xmax=xmax, color='black', zorder=0, linewidth=2)
     ax.set_ylim([ymin, ymax])
-    ax.vlines(x=list(np.arange(25, 325, step=50)), 
-              ymin=ymin, ymax=ymax,
+    ax.vlines(x=list(np.arange(25, 325, step=50)), ymin=ymin, ymax=ymax,
               color='gray', linewidth=.7, alpha=0.5)
-
+    if suptitle:
+        ax.set_title(suptitle)
     plt.tight_layout()
     plt.savefig(out_file)
+    plt.close()
+
+
+FEATURES = ['expanse', 'object', 'agent_distance', 'facingness',
+            'joint_action', 'communication', 'valence', 'arousal']
+TITLES = ['spatial expanse', 'object directedness', 'agent distance', 'facingness',
+          'joint action', 'communication', 'valence', 'arousal']
+COLORS = ['#fa7d5e', '#e95462', '#c83e73', '#a3307e', '#7e2482', '#59157e', '#331067', '#120d31']
+SIMPLE = {'features': ['agent_distance', 'communication'],
+          'titles': ['agent distance', 'communication'], 'colors': ['#c83e73', '#59157e']}
+SEPARATE = {'features': ['communication_500ms'], 'titles': ['communication (500 ms ratings)'],
+            'colors': ['#59157e']}
+
+
+def select(df, features):
+    df = df.loc[df['feature'].isin(features)].reset_index(drop=True)
+    df['feature'] = pd.Categorical(df['feature'], categories=features, ordered=True)
+    return df.sort_values(['feature', df.columns[1]]).reset_index(drop=True)
 
 
 class PlotFeatureDecoding:
     def __init__(self, args):
-        self.out_dir = args.out_dir 
+        self.out_dir = args.out_dir
         self.out_csv = args.out_csv
-        self.regression_dir = args.regression_dir 
+        self.regression_dir = args.regression_dir
         Path(self.out_dir).mkdir(exist_ok=True, parents=True)
-        self.simplified_plotting = args.simplified_plotting
-        self.overwrite = args.overwrite 
+        self.overwrite = args.overwrite
         self.final_plot = args.final_plot
         print(vars(self))
 
+    def copy_final(self, name, final_name=None):
+        if self.final_plot is None or Path(self.final_plot).resolve() == Path(self.out_dir).resolve():
+            return
+        Path(self.final_plot).mkdir(exist_ok=True, parents=True)
+        shutil.copyfile(f'{self.out_dir}/{name}', f'{self.final_plot}/{final_name or name}')
+
     def run(self):
-        if self.simplified_plotting:
-            features = ['agent_distance', 'communication']
-            title_names = ['agent distance', 'communication']
-            colors = ['#c83e73', '#59157e']
-            out_plot = 'feature_plot.pdf'
-        else:
-            features = ['expanse', 'object', 'agent_distance', 'facingness',
-                        'joint_action', 'communication', 'valence', 'arousal']
-            title_names = ['spatial expanse', 'object directedness',
-                        'agent distance', 'facingness',
-                        'joint action', 'communication', 'valence', 'arousal']
-            colors = ['#fa7d5e', '#e95462', '#c83e73',
-                      '#a3307e', '#7e2482', '#59157e', '#331067', '#120d31']
-            out_plot = 'supplement_features'
+        time_csv = f'{self.out_dir}/{self.out_csv}'
+        latency_csv = f'{self.out_dir}/feature_decoding_latency.csv'
+        if self.overwrite or not Path(time_csv).is_file():
+            values, nulls, features, times, _ = load_subject_arrays(
+                glob(f'{self.regression_dir}/*_features.parquet'))
+            load_timecourse(values, nulls, features, times).to_csv(time_csv, index=False)
+            load_latency(values, nulls, features, times).to_csv(latency_csv, index=False)
+        df_time = pd.read_csv(time_csv)
+        df_latency = pd.read_csv(latency_csv)
 
-        if self.overwrite or not Path(f'{self.out_dir}/{self.out_csv}').is_file():
-            files = glob(f'{self.regression_dir}/*features.parquet')
-            df_time = load_timecourse(files)
-            df_time.to_csv(f'{self.out_dir}/{self.out_csv}', index=False)
-
-            df_latency = load_latency(files)
-            df_latency.to_csv(f'{self.out_dir}/feature_decoding_latency.csv', index=False)
-        else:
-            df_time = pd.read_csv(f'{self.out_dir}/{self.out_csv}')
-            df_latency = pd.read_csv(f'{self.out_dir}/feature_decoding_latency.csv')
-        df_time = pd.read_csv(f'{self.out_dir}/{self.out_csv}')
-
-        # Make categorical for plotting
-        df_time = df_time.loc[df_time['feature'].isin(features)].reset_index(drop=True)
-        df_time['feature'] = pd.Categorical(df_time['feature'], categories=features, ordered=True)
-        df_latency = df_latency.loc[df_latency['feature'].isin(features)].reset_index(drop=True)
-        df_latency['feature'] = pd.Categorical(df_latency['feature'], categories=features, ordered=True)
-
-        if self.simplified_plotting:
-            plot_simple(f'{self.out_dir}/{out_plot}', df_time, df_latency, colors, title_names)
-            shutil.copyfile(f'{self.out_dir}/{out_plot}', f'{self.final_plot}/Figure2.pdf')
-        else: 
-            plot_full_timecourse(f'{self.out_dir}/{out_plot}_timecourse.pdf',
-                                 df_time, colors, title_names)
-            plot_full_latency(f'{self.out_dir}/{out_plot}_latency.pdf', df_latency,
-                              colors, title_names)
-            shutil.copyfile(f'{self.out_dir}/{out_plot}_timecourse.pdf',
-                            f'{self.final_plot}/{out_plot}_timecourse.pdf')
-            shutil.copyfile(f'{self.out_dir}/{out_plot}_latency.pdf',
-                            f'{self.final_plot}/{out_plot}_latency.pdf')
+        for ext in ['pdf', 'png']:  # png for the HTML report
+            plot_full_timecourse(f'{self.out_dir}/supplement_features_timecourse.{ext}',
+                                 select(df_time, FEATURES), COLORS, TITLES)
+        plot_full_latency(f'{self.out_dir}/supplement_features_latency.pdf',
+                          select(df_latency, FEATURES), COLORS, TITLES)
+        plot_simple(f'{self.out_dir}/feature_plot.pdf',
+                    select(df_time, SIMPLE['features']), SIMPLE['colors'], SIMPLE['titles'])
+        if SEPARATE['features'][0] in set(df_time.feature):
+            for ext in ['pdf', 'png']:
+                plot_full_timecourse(f'{self.out_dir}/communication_500ms_timecourse.{ext}',
+                                     select(df_time, SEPARATE['features']),
+                                     SEPARATE['colors'], SEPARATE['titles'])
+        self.copy_final('supplement_features_timecourse.pdf')
+        self.copy_final('supplement_features_latency.pdf')
+        self.copy_final('feature_plot.pdf', 'Figure2.pdf')
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Plot the ROI regression results')
-    parser.add_argument('--simplified_plotting', action=argparse.BooleanOptionalAction, default=False,
-                        help='plot all or only select features')
+    parser = argparse.ArgumentParser(description='Plot the EEG feature decoding results')
     parser.add_argument('--overwrite', action=argparse.BooleanOptionalAction, default=False,
                         help='whether to redo the summary statistics')
-    parser.add_argument('--final_plot', '-p', type=str,
-                        default='/home/emcmaho7/scratch4-lisik3/emcmaho7/SIEEG_analysis/reports/figures/FinalFigures')
+    parser.add_argument('--final_plot', '-p', type=str, default=None,
+                        help='optional directory to copy the final figures to '
+                             '(e.g. reports/figures/FinalFigures)')
     parser.add_argument('--out_dir', '-o', type=str, help='directory for outputs',
-                        default='/home/emcmaho7/scratch4-lisik3/emcmaho7/SIEEG_analysis/data/interim/PlotFeatureDecoding')
+                        default='data/interim/PlotFeatureDecoding')
     parser.add_argument('--out_csv', type=str, help='output csv',
                         default='feature_decoding_timecourse.csv')
     parser.add_argument('--regression_dir', '-r', type=str, help='directory for input',
-                        default='/home/emcmaho7/scratch4-lisik3/emcmaho7/SIEEG_analysis/data/interim/FeatureRegression')
+                        default='data/interim/FeatureRegression')
     args = parser.parse_args()
     PlotFeatureDecoding(args).run()
 

@@ -41,12 +41,19 @@ def calculate_p(r_null, r_true, n_perm, H0):
         numerator = np.sum(np.abs(r_null) >= np.abs(r_true), axis=0) + 1
         p_ = numerator / denominator
     elif H0 == 'greater':
-        numerator = np.sum(r_true > r_null, axis=0) + 1
-        p_ = 1 - (numerator / denominator)
+        numerator = np.sum(r_null >= r_true, axis=0) + 1
+        p_ = numerator / denominator
     else:  # H0 == 'less':
-        numerator = np.sum(r_true < r_null, axis=0) + 1
-        p_ = 1 - (numerator / denominator)
+        numerator = np.sum(r_null <= r_true, axis=0) + 1
+        p_ = numerator / denominator
     return p_
+
+
+def spearman_brown(r, n=2):
+    """Spearman-Brown prophecy: reliability of data n times as long as the halves
+    that produced correlation r (n=2 corrects a split-half r to full-data reliability)."""
+    r = np.asarray(r, dtype=float)
+    return (n * r) / (1 + (n - 1) * r)
 
 
 def perm_gpu(y_true, y_pred, score_type='pearsonr',
@@ -115,6 +122,51 @@ def bootstrap_gpu(y_true, y_pred, score_type='pearsonr',
     return r_var
 
 
+def resample_indices(n, n_perm=int(5e3), kind='bootstrap'):
+    """Row indices used by bootstrap_gpu ('bootstrap') or perm_gpu ('perm'),
+    generated with the same per-iteration seeds, as an (n_perm, n) array.
+    They depend only on n, so they can be computed once and reused."""
+    g = torch.Generator()
+    inds = np.zeros((n_perm, n), dtype=np.int64)
+    for i in range(n_perm):
+        g.manual_seed(i)
+        if kind == 'bootstrap':
+            inds[i] = torch.squeeze(torch.randint(high=n, size=(n, 1), generator=g)).numpy()
+        else:
+            inds[i] = torch.randperm(n, generator=g).numpy()
+    return inds
+
+
+def batched_pearsonr(x, y):
+    """Pearson r along axis -2 for stacked samples: x, y (..., n, channels) -> (..., channels)."""
+    x = x - x.mean(axis=-2, keepdims=True)
+    y = y - y.mean(axis=-2, keepdims=True)
+    num = (x * y).sum(axis=-2)
+    den = np.sqrt((x ** 2).sum(axis=-2) * (y ** 2).sum(axis=-2))
+    return num / den
+
+
+def batched_r2(y_true, y_pred):
+    """Coefficient of determination (sklearn convention: 1 - SS_res / SS_tot, with
+    SS_tot around the mean of y_true) along axis -2: (..., n, targets) -> (..., targets)."""
+    ss_res = ((y_true - y_pred) ** 2).sum(axis=-2)
+    ss_tot = ((y_true - y_true.mean(axis=-2, keepdims=True)) ** 2).sum(axis=-2)
+    return 1 - ss_res / ss_tot
+
+
+BATCHED_SCORES = {'pearsonr': batched_pearsonr, 'r2': batched_r2}
+
+
+def bootstrap_fast(y_true, y_pred, inds, score=batched_pearsonr):
+    """Same result as bootstrap_gpu given inds=resample_indices(n, kind='bootstrap')."""
+    return score(y_true[inds], y_pred[inds])
+
+
+def perm_fast(y_true, y_pred, inds, score=batched_pearsonr):
+    """Same result as perm_gpu given inds=resample_indices(n, kind='perm')."""
+    return score(np.broadcast_to(y_true, (len(inds),) + y_true.shape), y_pred[inds])
+
+
 def compute_null_clusters(nulls, alpha=0.05, desc=None, verbose=False):
     """
         inputs:
@@ -132,27 +184,28 @@ def compute_null_clusters(nulls, alpha=0.05, desc=None, verbose=False):
     else:
         iterator = range(n_perm)
 
+    # p-value of every permutation against all the other permutations at each time
+    # point, computed at once from ranks: (#others >= value + 1) / n_perm, the same
+    # as calculate_p(others, value, n_perm - 1, 'greater') in a loop
+    from scipy.stats import rankdata
+    rank_min = rankdata(nulls, axis=1, method='min')            # 1 = smallest
+    p_all = (n_perm - rank_min + 1) / n_perm
+
     cluster_null = []
     for i_perm in iterator:
         # Get the current random time series
         true = nulls[:, i_perm:i_perm + 1]
-
-        # Get the null distribution
-        indices_except_one = np.delete(np.arange(n_perm), i_perm)
-        null = nulls[:, indices_except_one]
-
-        # Calculate p and identify the clusters
-        p = calculate_p(null.T, true.T, n_perm-1, 'greater')
+        p = p_all[:, i_perm]
         label, n = ndimage.label(p < alpha) # Label the clusters where p is less than alpha
 
-        # If any clusters exist, find the largest one
-        if n > 0: 
-            cluster_sum = 0
-            for i_cluster in range(n):
-                cur_val = np.sum(true[label == i_cluster+1])
-                if cur_val > cluster_sum:
-                    cluster_sum = cur_val
-            cluster_null.append(cluster_sum)
+        # Find the largest cluster; a permutation with no cluster contributes 0
+        # (dropping those permutations would inflate the null distribution)
+        cluster_sum = 0
+        for i_cluster in range(n):
+            cur_val = np.sum(true[label == i_cluster+1])
+            if cur_val > cluster_sum:
+                cluster_sum = cur_val
+        cluster_null.append(cluster_sum)
 
     return np.array(cluster_null)
 
@@ -180,8 +233,8 @@ def cluster_correction(rs, ps, r_nulls, alpha=0.05, desc=None, verbose=False):
         for i_cluster in range(1, n + 1):
             time_inds = label == i_cluster
             cluster_val = np.sum(rs[time_inds])
-            sum_val = np.sum(cluster_val > cluster_nulls)
+            sum_val = np.sum(cluster_nulls >= cluster_val)
 
             # Edit p values to the cluster p values
-            cluster_ps[time_inds] = 1 - (sum_val / len(cluster_nulls))
+            cluster_ps[time_inds] = (sum_val + 1) / (len(cluster_nulls) + 1)
     return cluster_ps

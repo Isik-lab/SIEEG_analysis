@@ -1,0 +1,1253 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SIEEG analysis report</title>
+<style>
+  :root {
+    --ink: #1f2328; --muted: #59636e; --rule: #d8dee4; --bg: #ffffff;
+    --panel: #f6f8fa; --accent: #8b1a1a; --note-bg: #fff8e6; --note-rule: #e3b341;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 16px/1.6 -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;
+         color: var(--ink); background: var(--bg); }
+  .layout { display: grid; grid-template-columns: 240px minmax(0, 1fr); max-width: 1280px; margin: 0 auto; }
+  nav { position: sticky; top: 0; align-self: start; height: 100vh; overflow-y: auto;
+        padding: 32px 20px; border-right: 1px solid var(--rule); font-size: 14px; }
+  nav .title { font-weight: 600; margin-bottom: 16px; }
+  nav ol { list-style: none; padding: 0; margin: 0; }
+  nav li { margin: 4px 0; }
+  nav ol ol { padding-left: 14px; }
+  nav a { color: var(--muted); text-decoration: none; }
+  nav a:hover { color: var(--accent); }
+  nav .pending { color: #9aa4ae; }
+  main { padding: 32px 48px 96px; max-width: 980px; }
+  h1 { font-size: 28px; margin: 0 0 4px; }
+  h2 { font-size: 22px; margin: 56px 0 8px; padding-top: 8px; border-top: 1px solid var(--rule); }
+  h3 { font-size: 17px; margin: 32px 0 8px; }
+  .meta { color: var(--muted); font-size: 14px; margin-bottom: 24px; }
+  p, li { max-width: 72ch; }
+  code { font: 13px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--panel);
+         padding: 1px 5px; border-radius: 4px; }
+  .summary { background: var(--panel); border-radius: 8px; padding: 16px 20px; margin: 16px 0; }
+  .summary ul { margin: 0; padding-left: 20px; }
+  .note { background: var(--note-bg); border-left: 4px solid var(--note-rule); padding: 12px 16px;
+          border-radius: 0 6px 6px 0; margin: 16px 0; font-size: 15px; }
+  figure { margin: 24px 0; }
+  figure img { max-width: 100%; height: auto; display: block; border: 1px solid var(--rule);
+               border-radius: 6px; background: #fff; }
+  figure.narrow img { max-width: 560px; }
+  figure.topo img { max-width: 360px; }
+  figcaption { font-size: 14px; color: var(--muted); margin-top: 8px; max-width: 80ch; }
+  figcaption b { color: var(--ink); }
+  table { border-collapse: collapse; font-size: 14px; margin: 12px 0; }
+  th, td { text-align: left; padding: 6px 14px 6px 0; border-bottom: 1px solid var(--rule); vertical-align: top; }
+  th { font-weight: 600; }
+  td.num { font-variant-numeric: tabular-nums; }
+  .tag { display: inline-block; font-size: 11px; font-weight: 600; letter-spacing: .03em;
+         text-transform: uppercase; color: #6e5a00; background: #fff1c2; border: 1px solid #e3b341;
+         border-radius: 4px; padding: 0 5px; vertical-align: middle; }
+  h2 .tag { font-size: 12px; margin-left: 8px; }
+  .banner { background: #fff1c2; border: 1px solid #e3b341; border-radius: 6px; padding: 10px 14px;
+            margin: 8px 0 16px; font-size: 15px; }
+  tr.key td { background: #fff8e6; }
+  details { margin: 12px 0; }
+  summary { cursor: pointer; color: var(--muted); font-size: 14px; }
+  @media (max-width: 860px) {
+    .layout { grid-template-columns: 1fr; }
+    nav { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--rule); }
+    main { padding: 24px 20px 64px; }
+  }
+</style>
+</head>
+<body>
+<div class="layout">
+
+<nav>
+  <div class="title">SIEEG analyses</div>
+  <ol>
+    <li><a href="#overview">Overview</a></li>
+    <li><a href="#data">Data &amp; preprocessing</a></li>
+    <li><a href="#reliability">1. EEG reliability</a>
+      <ol>
+        <li><a href="#reliability-methods">Methods</a></li>
+        <li><a href="#reliability-time">Time course</a></li>
+        <li><a href="#reliability-topo">Topography</a></li>
+        <li><a href="#reliability-changes">Changes from manuscript</a></li>
+        <li><a href="#reliability-files">Code &amp; outputs</a></li>
+      </ol>
+    </li>
+    <li><a href="#feature-decoding">2. Feature decoding <span class="tag">reference</span></a>
+      <ol>
+        <li><a href="#fd-methods">Methods</a></li>
+        <li><a href="#fd-stats">Bootstrap &amp; permutation</a></li>
+        <li><a href="#fd-time">Time course</a></li>
+        <li><a href="#fd-topo">Topography</a></li>
+        <li><a href="#fd-changes">Changes in procedure</a></li>
+        <li><a href="#fd-files">Code &amp; outputs</a></li>
+      </ol>
+    </li>
+    <li><a href="#roi-decoding">3. ROI decoding</a>
+      <ol>
+        <li><a href="#roi-methods">Methods</a></li>
+        <li><a href="#roi-time">Time course</a></li>
+        <li><a href="#roi-topo">Topography</a></li>
+        <li><a href="#roi-changes">Changes from manuscript</a></li>
+        <li><a href="#roi-files">Code &amp; outputs</a></li>
+      </ol>
+    </li>
+    <li><a href="#voxelwise">4. Voxelwise (baguettes)</a>
+      <ol>
+        <li><a href="#vox-methods">Methods</a></li>
+        <li><a href="#vox-baguettes">Baguette plots</a></li>
+        <li><a href="#vox-files">Code &amp; outputs</a></li>
+      </ol>
+    </li>
+    <li><a href="#back2back">5. Back-to-back regression</a>
+      <ul>
+        <li><a href="#b2b-methods">Methods</a></li>
+        <li><a href="#b2b-roi">ROI time courses</a></li>
+        <li><a href="#b2b-vox">Voxelwise maps</a></li>
+        <li><a href="#b2b-changes">Changes from manuscript</a></li>
+        <li><a href="#b2b-files">Code &amp; outputs</a></li>
+      </ul>
+    </li>
+    <!-- Add new analyses here, ABOVE the procedure comparison (which always stays last) -->
+    <li><a href="#procedures">Appendix: regression procedures</a>
+      <ol>
+        <li><a href="#proc-overview">The procedures</a></li>
+        <li><a href="#proc-publication">Publication version (Pearson r)</a></li>
+        <li><a href="#proc-results">Fixed split vs. repeated CV</a></li>
+        <li><a href="#proc-null">CV significance is invalid</a></li>
+        <li><a href="#proc-singletrial">Single-trial training</a></li>
+        <li><a href="#proc-files">Code &amp; outputs</a></li>
+      </ol>
+    </li>
+  </ol>
+</nav>
+
+<main>
+
+<h1>SIEEG analysis report</h1>
+<div class="meta">eLife revisions · last updated 2026-12-03 · branch <code>elife-revisions</code></div>
+
+<!-- ================================================================== -->
+<section id="overview">
+<p>A running record of the EEG analyses for the social-interaction EEG (SIEEG) project:
+what each one does, and its current figures. Each analysis gets its own section with the same
+layout: <em>question → methods → results → changes from the manuscript → code &amp; outputs</em>.
+It starts with EEG reliability, the check that the test-set EEG carries a repeatable,
+stimulus-specific signal that the encoding and decoding analyses can use.</p>
+</section>
+
+<!-- ================================================================== -->
+<section id="data">
+<h2>Data &amp; preprocessing</h2>
+<p>Shared by every analysis below.</p>
+<ul>
+  <li><b>Participants.</b> 21 recorded, 1 excluded for excessive movement; <b>n = 20</b>.</li>
+  <li><b>Stimuli.</b> 250 500 ms social-action videos with the train/test split of
+      McMahon et al. (2023): 200 training videos shown 4×, 50 test videos shown 16×. Crowd
+      “catch” videos were the button-press task and are not analysed.</li>
+  <li><b>Recording.</b> 64-channel Brain Products actiCHamp, 1000 Hz, Cz online reference.</li>
+  <li><b>Preprocessing.</b> Epochs from −200 to 1000 ms around photodiode-measured onset,
+      baseline corrected (−200–0 ms), 0.1 Hz high-pass, 60 Hz low-pass, resampled to
+      400 Hz (2.5 ms samples), smoothed over 5 samples (12.5 ms). Catch and false-alarm
+      trials removed. Cz is restored by re-referencing, so all 64 channels are analysed.</li>
+</ul>
+</section>
+
+<!-- ================================================================== -->
+<!-- ANALYSIS SECTION TEMPLATE: copy this <section> block for a new analysis. -->
+<section id="reliability">
+<h2>1. EEG reliability</h2>
+
+<p><b>Question.</b> At which times after video onset, and at which electrodes, does the
+EEG response to a given video repeat across presentations? This sets an upper bound on how
+well any model can predict the EEG and shows where the signal is.</p>
+
+<div class="summary">
+<ul>
+  <li>Reliability is significant from <b>57.5 to 830 ms</b> after onset (one cluster,
+      cluster-corrected <i>p</i> &lt; .05).</li>
+  <li>It peaks at <b>310 ms</b>: Spearman-Brown <i>r</i> = 0.34 (95% CI 0.27–0.40), averaged
+      over channels. Over 50–400 ms the mean is 0.28.</li>
+  <li>Early on (50–200 ms) it is posterior (occipital and parieto-occipital electrodes). From
+      about 200 ms it spreads to frontal and temporal electrodes, and it fades after ~800 ms.</li>
+</ul>
+</div>
+
+<h3 id="reliability-methods">Methods</h3>
+<p>Test set only (50 videos × up to 16 presentations), separately for each participant.</p>
+<ol>
+  <li><b>Split-half correlation.</b> For each video, its presentations are shuffled and split
+      into two halves (⌊n/2⌋ and the rest), and each half is averaged. At each channel and time
+      point, the two halves are correlated across the 50 videos (Pearson <i>r</i>). This is
+      repeated for <b>100 random splits</b> and the <i>r</i> values are averaged, so the result
+      does not depend on one arbitrary split.</li>
+  <li><b>Permutation null.</b> 5,000 times, the video labels of one half are shuffled and the
+      correlation is recomputed. Shuffle <i>i</i> uses split <i>i</i> mod 100, so the null also
+      covers the choice of split. The same shuffles are used for every participant and time point.</li>
+  <li><b>Group statistics</b> (on the channel-averaged <i>r</i>; the same procedure as the feature
+      decoding):
+    <ul>
+      <li><i>Score:</i> each participant's <i>r</i> minus the mean of their null, averaged over
+          participants. The null is centred on ~0, so this changes <i>r</i> by &lt; 0.001.</li>
+      <li><i>95% CI:</i> 5,000 bootstrap resamples of participants.</li>
+      <li><i>Test:</i> one-tailed, group-mean <i>r</i> against the group-mean null at each time
+          point. Then cluster-mass correction over time: clusters form at <i>p</i> &lt; .05 and
+          their summed <i>r</i> is compared with the largest cluster in each null shuffle
+          (cluster <i>p</i> &lt; .05).</li>
+    </ul>
+  </li>
+  <li><b>Spearman-Brown correction.</b> A split-half <i>r</i> describes data half as long as the
+      full set, so the group values are corrected to full-data reliability:
+      <i>r</i><sub>SB</sub> = 2<i>r</i> / (1 + <i>r</i>). The correction is monotonic, so the
+      <i>p</i>-values do not change.</li>
+  <li><b>Topography.</b> Each channel's split-half <i>r</i> is averaged over participants and over
+      the samples in a time window, then Spearman-Brown corrected. These maps are descriptive and
+      have no per-channel test. Electrode positions come from the cap coordinates in the
+      BrainVision header; Cz is placed at the vertex. The head outline is enlarged so that every
+      sensor falls inside it.</li>
+</ol>
+
+<h3 id="reliability-time">Time course</h3>
+<figure class="narrow">
+  <img src="figures/reliability/supplemental_reliability.png"
+       alt="Group EEG reliability over time: Spearman-Brown r rises from 0 at about 50 ms, peaks near 0.33 at 310 ms, and falls back toward 0 by about 850 ms; a significance bar spans 58 to 830 ms.">
+  <figcaption><b>Channel-averaged EEG reliability in the test set (n = 20).</b> Black line:
+  group-mean Spearman-Brown corrected split-half <i>r</i>. Shading: 95% bootstrap CI over
+  participants. Horizontal bar: significant cluster (57.5–830 ms; permutation test,
+  cluster-corrected <i>p</i> &lt; .05). Dashed lines: video onset (0 ms) and offset (500 ms).
+  For display only, the line and CI are smoothed with an 11-sample (27.5 ms) centred moving
+  average; the statistics use the unsmoothed values.</figcaption>
+</figure>
+
+<h3 id="reliability-topo">Topography</h3>
+<figure class="topo">
+  <img src="figures/reliability/reliability_topo_50-400ms.png"
+       alt="Scalp map of reliability averaged over 50 to 400 ms, highest over posterior parieto-occipital electrodes.">
+  <figcaption><b>Channel reliability, 50–400 ms.</b> Spearman-Brown corrected split-half
+  <i>r</i> per electrode, averaged over participants and time. Highest over parieto-occipital
+  and occipital sites (PO4 0.44, PO3 0.44, POz 0.44, PO8 0.43, Oz 0.41, O2 0.40).</figcaption>
+</figure>
+
+<figure>
+  <img src="figures/reliability/reliability_topo_50ms_bins.png"
+       alt="Twenty scalp maps in 50 ms bins from 0 to 1000 ms. Reliability is absent at 0 to 50 ms, posterior from 50 to 200 ms, widespread including frontal sites from 200 to 600 ms, and fades after 800 ms.">
+  <figcaption><b>Channel reliability in 50 ms bins, 0–1000 ms</b> (shared colour scale). The
+  signal starts at posterior electrodes (50–200 ms), spreads to frontal and lateral sites from
+  about 200 ms while the video is still playing, and declines after video offset, nearly
+  disappearing after 800 ms. This matches the time course above.</figcaption>
+</figure>
+
+<h3 id="reliability-changes">Changes from the manuscript</h3>
+<div class="note">
+  The submitted methods (<code>main.tex</code>, §EEG reliability) describe a single even/odd
+  split and bootstrap over videos. The analysis has changed since then, and the methods and
+  results text need updating to match:
+  <table>
+    <tr><th></th><th>Manuscript</th><th>Current</th></tr>
+    <tr><td>Split</td><td>Even vs. odd presentations</td><td>Average of 100 random split halves</td></tr>
+    <tr><td>Uncertainty</td><td>Bootstrap over videos (5,000)</td><td>Bootstrap over participants (5,000)</td></tr>
+    <tr><td>Test</td><td>Not described</td><td>Video-shuffle permutation null (5,000) + cluster-mass correction</td></tr>
+    <tr><td>Scale</td><td>Split-half <i>r</i></td><td>Spearman-Brown corrected <i>r</i></td></tr>
+    <tr><td>Significant times</td><td class="num">72–438, 458–622, 658–800 ms</td><td class="num">57.5–830 ms (one cluster)</td></tr>
+    <tr><td>Display smoothing</td><td>“25 ms” (caption)</td><td>11 samples = 27.5 ms</td></tr>
+    <tr><td>Topography</td><td>—</td><td>New (50–400 ms map and 50 ms bins)</td></tr>
+  </table>
+</div>
+
+<h3 id="reliability-files">Code &amp; outputs</h3>
+<table>
+  <tr><th>Step</th><th>Code</th><th>Output</th></tr>
+  <tr><td>Per-participant reliability</td><td><code>scripts/eeg_reliability.py</code></td>
+      <td><code>data/interim/eegReliability/sub-XX_set-test.parquet</code>,<br>
+          <code>…/channels/sub-XX_set-test_channels.parquet</code></td></tr>
+  <tr><td>Group stats + time-course plot</td><td><code>scripts/plot_reliability.py</code></td>
+      <td><code>data/interim/PlotReliability/reliability.csv</code>,<br>
+          <code>data/interim/eegReliability/supplemental_reliability.{pdf,png}</code></td></tr>
+  <tr><td>Topographic maps</td><td><code>scripts/plot_reliability_topo.py</code></td>
+      <td><code>data/interim/PlotReliability/reliability_topo*.{pdf,png,csv}</code></td></tr>
+</table>
+<details>
+  <summary>Refreshing this section</summary>
+  <p>Re-run the two plotting scripts, then <code>python scripts/build_report.py</code> to copy the
+  PNGs into <code>reports/analysis_report/figures/</code>. The numbers quoted in the text come from
+  <code>reliability.csv</code> and <code>reliability_topo.csv</code> and are updated by hand.</p>
+</details>
+</section>
+
+<!-- ================================================================== -->
+<!-- ================================================================== -->
+<section id="feature-decoding">
+<h2>2. Feature decoding from EEG <span class="tag">reference analysis · not in manuscript</span></h2>
+
+<div class="banner"><b>Not in the manuscript.</b> This is a reference analysis: it shows
+which rated video features can be read out of the EEG, and when, using the current statistical
+procedure. It is a point of comparison for the other analyses, not a reported result.</div>
+
+<p><b>Question.</b> At each time point, can a linear decoder read the behavioural ratings of a
+video's visual and social features out of the 64-channel EEG pattern? If so, how early does each
+feature become decodable?</p>
+
+<div class="summary">
+<ul>
+  <li><b>Spatial expanse</b> and <b>agent distance</b> are decoded early and strongly. Onsets are
+      107.5 and 120 ms, peaks at ~170 ms (chance-corrected <i>R</i>² ≈ 0.11), and significance
+      lasts until ~650–680 ms.</li>
+  <li><b>Object directedness</b> starts at 170 ms and peaks at 192.5 ms (<i>R</i>² ≈ 0.04).</li>
+  <li><b>Social features are weaker and later.</b> Onsets: valence 192.5 ms, communication
+      225 ms, joint action 242.5 ms, arousal 377.5 ms. Each peaks at <i>R</i>² ≈ 0.01–0.02, and
+      several clusters fall after video offset (500 ms).</li>
+  <li><b>Facingness</b> is not significantly decoded at any time.</li>
+</ul>
+</div>
+
+<h3 id="fd-methods">Methods</h3>
+<p>One decoder per participant and time point, trained on the training videos and tested on the
+test videos.</p>
+<ol>
+  <li><b>Data.</b> EEG averaged over each video's presentations: 200 training videos (~4
+      presentations each) and 50 test videos (~16 each). Each channel is z-scored at each time
+      point using the training mean and SD. Targets are the 8 feature ratings (mean ratings of
+      the 3 s videos from McMahon et al., 2023), z-scored the same way.</li>
+  <li><b>Model.</b> Ridge regression from the 64 channels to each feature, with an unpenalised
+      intercept. A penalty is chosen for each feature and time point from 33 values,
+      10<sup>−1</sup>–10<sup>7</sup> in quarter-decade steps. The choice uses efficient
+      leave-one-out CV on the training videos, scored by squared error (same as scikit-learn
+      <code>RidgeCV(alpha_per_target=True)</code>).</li>
+  <li><b>Score.</b> <i>R</i>² of the test-set predictions against the true test ratings.</li>
+  <li><b>Chance correction.</b> From each participant's <i>R</i>², the mean of that participant's
+      permutation null (below) is subtracted. A test-set <i>R</i>² can be below 0 just because
+      the mean rating differs between the training and test videos. That offset costs the real
+      fit and the shuffled fits equally, so after the correction a decoder that picks up nothing
+      scores ~0.</li>
+  <li><b>Group statistics</b> (same as the reliability analysis): the group mean of the corrected
+      scores; a 95% CI from bootstrapping participants; a one-tailed test against the group-mean
+      null, cluster-mass corrected over time (cluster-forming and cluster <i>p</i> &lt; .05).
+      The plotted curves are smoothed over 11 samples (27.5 ms) for display only.</li>
+  <li id="topo-meaning"><b>Topography.</b> For each feature and time point we save two maps of
+      the fitted decoder, average each over participants, then over 50 ms bins from 100 to
+      500 ms:
+    <ul>
+      <li><b>Raw betas (ridge weights)</b>, <i>β</i>: one number per channel, used to compute
+          the decoded signal <i>ŷ</i> = Σ<sub>c</sub> <i>β<sub>c</sub></i> <i>x<sub>c</sub></i>
+          from the z-scored EEG. This is a <i>backward</i> model, and its weights mix two jobs:
+          picking up the signal and cancelling noise. A channel with no feature information can
+          get a large weight because it carries noise shared with informative channels, and
+          subtracting it cleans them up. An informative channel can get a small or opposite-sign
+          weight if a neighbour already covers it. The scale also shrinks with the ridge penalty,
+          which differs across participants and time points. <b>Raw betas therefore do not show
+          where the information is</b>. They appear only in the collapsed "raw ridge weights"
+          figures.</li>
+      <li><b>Activation pattern</b> (Haufe et al., 2014): <b>computed from the raw betas</b> and
+          the training EEG as <i>a</i> = Cov(<i>X</i>)·<i>β</i> / SD(<i>Xβ</i>). This turns the
+          backward model into the equivalent <i>forward</i> model: how each channel's voltage
+          changes with the decoded signal. Because the channels are z-scored, <i>a<sub>c</sub></i>
+          is simply the <b>correlation between channel <i>c</i> and the decoder's output</b>
+          across the training videos, between −1 and 1. It doesn't depend on the penalty, so it
+          can be averaged over participants. These are the main topography figures.</li>
+    </ul>
+    <b>Reading a pattern map.</b> Red channels have higher voltage, and blue channels lower,
+    when the decoder predicts a <i>higher</i> rating (or ROI response); the sign is relative to
+    the rating scale. A strong dipole-like red/blue layout shows where on the scalp the
+    information the decoder uses is expressed. It is <b>not</b> a source localisation, and there
+    is <b>no per-channel test</b>. A pattern exists even where decoding fails, and then it
+    describes whatever the decoder fitted, which may be noise. Only framed windows (decoding
+    significant at most time points in the window) should be interpreted. Because maps are
+    averaged over participants, a strong colour also means the sign is consistent across
+    participants.</li>
+</ol>
+
+<h3 id="fd-stats">What the bootstrap and permutation test do</h3>
+<p><b>Bootstrap over EEG participants (the confidence band).</b> We have one chance-corrected
+score per participant at each time point. A bootstrap sample draws 20 participants <i>with
+replacement</i> from our 20: some appear twice, some not at all. It then averages their scores.
+Repeating this 5,000 times gives 5,000 plausible group means, and the 2.5th and 97.5th
+percentiles are the 95% CI. The band therefore shows how much the group mean would change with
+a different sample of participants: the uncertainty for generalising to new people. The
+<i>videos</i> stay fixed. The same 5,000 resamples are used at every time point, so the CI
+curve is smooth over time. The previous pipeline did the opposite: within each participant it
+resampled the 50 test <i>videos</i>, then averaged those intervals over participants. That
+measures stimulus-sampling noise, not between-participant variability.</p>
+
+<p><b>Permutation null (the significance test).</b> Under the null hypothesis the EEG carries
+no information about the rating, so the pairing of EEG patterns with ratings is arbitrary. The
+two pipelines break that pairing at different stages:</p>
+<ul>
+  <li><b>Previous: shuffle at scoring.</b> The decoder was fit once on the real data. Its
+      test-set predictions were then scored against shuffled test ratings, 5,000 times. This
+      asks whether the predictions line up with the ratings better than a random pairing would.
+      It leaves out all chance structure that comes from fitting: the penalty choice,
+      overfitting to the 200 training videos, and the train/test difference in mean rating.
+      With <i>R</i>² those effects shift the real score but not the shuffled-score null, so the
+      null is centred in the wrong place.</li>
+  <li><b>Current: shuffle before the fit.</b> The training ratings are shuffled across the 200
+      training videos. The whole procedure is then rerun: centring, leave-one-out penalty
+      choice, fit. The refit model predicts the test videos and is scored against the
+      <i>real</i> test ratings, 5,000 times. Every step of the pipeline is therefore inside the
+      null. The same 5,000 shuffles are used for every participant and time point, which is
+      what lets us average nulls across participants and run the cluster correction over time.
+      Its mean is also the chance level subtracted in step 4.</li>
+</ul>
+
+<h3 id="fd-time">Time course</h3>
+<figure>
+  <img src="figures/feature_decoding/supplement_features_timecourse.png"
+       alt="Eight panels of chance-corrected R-squared over time, one per feature. Spatial expanse and agent distance rise at about 110 to 120 ms and peak near 0.1 at 170 ms; object directedness peaks near 0.04 at 190 ms; joint action, communication, valence and arousal stay below 0.02 with short later clusters; facingness has no significant cluster.">
+  <figcaption><b>Feature decoding from EEG, all eight features (n = 20).</b> Line: group-mean
+  chance-corrected test-set <i>R</i>². Shading: 95% bootstrap CI over participants. Bars:
+  significant clusters (one-tailed permutation test with refit null, cluster-corrected
+  <i>p</i> &lt; .05); the label gives the onset of the first cluster. Dashed lines: video onset
+  and offset. Display smoothing 27.5 ms.</figcaption>
+</figure>
+
+<table>
+  <tr><th>Feature</th><th>Significant clusters (ms)</th><th>Peak <i>R</i>² (time)</th></tr>
+  <tr><td>Spatial expanse</td><td class="num">107.5–680</td><td class="num">0.110 (167.5 ms)</td></tr>
+  <tr><td>Agent distance</td><td class="num">120–650</td><td class="num">0.112 (175 ms)</td></tr>
+  <tr><td>Object directedness</td><td class="num">170–252.5, 340–470, 487.5–550</td><td class="num">0.043 (192.5 ms)</td></tr>
+  <tr><td>Valence</td><td class="num">192.5–270, 505–617.5</td><td class="num">0.014 (207.5 ms)</td></tr>
+  <tr><td>Communication</td><td class="num">225–307.5, 487.5–607.5, 612.5–707.5</td><td class="num">0.021 (565 ms)</td></tr>
+  <tr><td>Joint action</td><td class="num">242.5–300, 610–735</td><td class="num">0.012 (260 ms)</td></tr>
+  <tr><td>Arousal</td><td class="num">377.5–470, 480–587.5</td><td class="num">0.015 (430 ms)</td></tr>
+  <tr><td>Facingness</td><td class="num">none</td><td class="num">0.007 (370 ms)</td></tr>
+</table>
+<p style="font-size:14px;color:var(--muted)">Peaks are taken from the unsmoothed group curve,
+so they can differ slightly from the plotted (smoothed) lines. Onsets here are full-sample
+values. Bootstrap CIs on the onsets are still to be run (see <code>TODO.md</code> and
+<code>reports/latency_methods.md</code>).</p>
+
+<details>
+  <summary>Communication rated on the 500 ms clips</summary>
+  <figure class="narrow">
+    <img src="figures/feature_decoding/communication_500ms_timecourse.png"
+         alt="Chance-corrected R-squared over time for communication ratings made on the 500 ms clips; one significant cluster from 525 to 620 ms.">
+    <figcaption>Same analysis using communication ratings made on the 500 ms clips shown in the
+    EEG experiment. One cluster, 525–620 ms (peak <i>R</i>² 0.016 at 567.5 ms). Where these
+    ratings came from has not been confirmed yet (see <code>TODO.md</code>).</figcaption>
+  </figure>
+</details>
+
+<h3 id="fd-topo">Topography</h3>
+<figure>
+  <img src="figures/feature_decoding/feature_pattern_topo.png"
+       alt="Grid of scalp maps, eight features by eight 50 ms windows from 100 to 500 ms, showing activation patterns. Expanse, object directedness and agent distance show a posterior-positive, central-negative pattern; communication shows a frontal-positive, posterior-negative pattern; arousal is central-positive from 400 to 500 ms.">
+  <figcaption><b>Activation patterns, 100–500 ms</b> (computed from the raw betas; see
+  <a href="#topo-meaning">Methods</a>). The correlation of each channel with the
+  decoded signal, averaged over participants. Each row has its own symmetric colour scale. A
+  frame means the feature's decoding was significant at more than half of the time points in
+  that window. Unlike raw weights, patterns can be read as where the decoded information is.
+  The visual/spatial features (expanse, object directedness, agent distance) share a pattern
+  that is positive at the back of the head and negative centrally. Communication has roughly
+  the reverse: positive frontally, negative posteriorly. Arousal, late on, is a central
+  positivity.</figcaption>
+</figure>
+
+<details>
+  <summary>Raw ridge weights (for completeness; not interpretable as sources)</summary>
+  <figure>
+    <img src="figures/feature_decoding/feature_beta_topo.png"
+         alt="Grid of scalp maps of the raw ridge decoding weights for the same features and windows.">
+    <figcaption>Ridge weights (z-scored EEG → z-scored rating), averaged over participants. The
+    weights of a backward model also cancel noise, so a large weight does not mean the channel
+    carries the feature (Haufe et al., 2014). Use the activation patterns above for
+    interpretation.</figcaption>
+  </figure>
+</details>
+
+<h3 id="fd-changes">Changes in procedure</h3>
+<div class="note">
+  The current pipeline compared with the previous one (last committed version,
+  <code>6d4e387</code>). The two shaded rows are the main changes to the statistics.
+  <table>
+    <tr><th></th><th>Previous</th><th>Current</th></tr>
+    <tr><td>Model</td><td>Ridge on PCA-rotated channels (all components kept)</td>
+        <td>Ridge on z-scored channels, unpenalised intercept</td></tr>
+    <tr><td>Penalty grid</td><td class="num">10<sup>−5</sup>–10<sup>30</sup></td>
+        <td class="num">10<sup>−1</sup>–10<sup>7</sup>, 33 values</td></tr>
+    <tr><td>Penalty choice</td><td>Leave-one-out Pearson <i>r</i> (DeepJuice)</td>
+        <td>Leave-one-out squared error, per feature and time point</td></tr>
+    <tr><td>Score</td><td>Pearson <i>r</i></td><td>Chance-corrected <i>R</i>² (<i>R</i>² minus the participant's null mean)</td></tr>
+    <tr class="key"><td><b>Permutation null</b></td>
+        <td><b>Shuffle at scoring:</b> fit once on real data, then correlate the test predictions
+            with shuffled test ratings (5,000×). The fit itself is never under the null.</td>
+        <td><b>Shuffle before the fit:</b> shuffle the training ratings across training videos,
+            rerun the whole fit including the penalty choice, then score against the real test
+            ratings (5,000×; same shuffles for all participants and time points).</td></tr>
+    <tr class="key"><td><b>Confidence interval</b></td>
+        <td><b>Bootstrap over test videos</b> within each participant (5,000×), averaged over
+            participants: stimulus-sampling noise.</td>
+        <td><b>Bootstrap over EEG participants</b> (5,000×) of the group mean:
+            between-participant variability.</td></tr>
+    <tr><td>Group test</td><td>Group-mean score vs. group-mean null, cluster-corrected</td>
+        <td>Same, on the chance-corrected scores</td></tr>
+    <tr><td>Topography</td><td>—</td><td>New: weights and activation patterns saved per participant</td></tr>
+  </table>
+</div>
+
+<h3 id="fd-files">Code &amp; outputs</h3>
+<table>
+  <tr><th>Step</th><th>Code</th><th>Output</th></tr>
+  <tr><td>Per-participant decoding + null</td><td><code>scripts/feature_regression.py</code></td>
+      <td><code>data/interim/FeatureRegression/sub-XX_features.parquet</code>,<br>
+          <code>data/interim/FeatureBetas/sub-XX_feature_betas.parquet</code></td></tr>
+  <tr><td>Group stats + time-course plots</td><td><code>scripts/plot_feature_decoding.py</code></td>
+      <td><code>data/interim/PlotFeatureDecoding/feature_decoding_timecourse.csv</code>,<br>
+          <code>…/supplement_features_timecourse.{pdf,png}</code></td></tr>
+  <tr><td>Weight / pattern topographies</td><td><code>scripts/plot_feature_betas_topo.py</code>
+      (with <code>--decoding_csv data/interim/PlotFeatureDecoding/feature_decoding_timecourse.csv</code>)</td>
+      <td><code>data/interim/PlotFeatureBetas/feature_{pattern,beta}_topo.{pdf,png}</code></td></tr>
+  <tr><td>Ridge and refit null</td><td><code>src/regression.py</code> (<code>ridge_gcv_batched</code>,
+      <code>ridge_gcv_permuted</code>, <code>activation_patterns</code>)</td><td></td></tr>
+</table>
+</section>
+
+<!-- ================================================================== -->
+<section id="roi-decoding">
+<h2>3. ROI decoding: predicting fMRI ROI responses from EEG <span class="tag" style="background:#e6f4ea;border-color:#57ab5a;color:#1a5e2a">in manuscript</span></h2>
+
+<p><b>Question.</b> At each time point, how well does the 64-channel EEG pattern predict the
+fMRI response of each region along the lateral visual stream? The time course of each region's
+predictability shows when the information that region represents is present in the EEG.</p>
+
+<div class="summary">
+<ul>
+  <li><b>EVC</b> is predicted first and best: onset 62.5 ms, peak at 112.5 ms (chance-corrected
+      <i>R</i>² = 0.119), significant until ~800 ms.</li>
+  <li><b>EBA, pSTS-SI and aSTS-SI</b> start at about the same time, 122.5–130 ms, with a small
+      first peak at ~160–170 ms (<i>R</i>² ≈ 0.014–0.018). pSTS-SI and aSTS-SI have a second,
+      later phase around 330–660 ms.</li>
+  <li><b>LOC and MT</b> become significant late: 372.5 and 377.5 ms. LOC has an early bump at
+      ~170 ms, but it is not significant.</li>
+  <li>The activation patterns differ by region. EVC is occipital-positive. MT and LOC become
+      central-positive and frontal-negative after ~350 ms. pSTS-SI and aSTS-SI are frontal-positive and
+      posterior-negative, close to the pattern seen for communication in §2.</li>
+</ul>
+</div>
+
+<h3 id="roi-methods">Methods</h3>
+<p>The same as the feature decoding (§2), with fMRI responses in place of ratings as targets.</p>
+<ol>
+  <li><b>Targets.</b> The fMRI response to each video (GLMsingle betas; McMahon et al., 2023;
+      4 fMRI participants), averaged over the voxels of each ROI: EVC, MT, LOC, EBA, pSTS-SI and
+      aSTS-SI. That gives 6 ROIs × 4 fMRI participants = 24 targets, each z-scored with the
+      training videos' mean and SD.</li>
+  <li><b>Model, score, null.</b> As in §2: ridge from the repetition-averaged, z-scored EEG, with
+      the penalty chosen per target by leave-one-out squared error (10<sup>−1</sup>–10<sup>7</sup>,
+      33 values). Trained on the 200 training videos and scored on the 50 test videos with
+      <i>R</i>². Permutation null: shuffle the training fMRI responses across training videos and
+      refit (5,000 shuffles, the same for every participant and time point).</li>
+  <li><b>Averaging over fMRI participants.</b> Within each EEG participant, the <i>R</i>² and
+      each null shuffle are averaged over the 4 fMRI participants, giving one score and one null
+      per EEG participant and ROI.</li>
+  <li><b>Group statistics.</b> As in §2: chance-corrected <i>R</i>², 95% bootstrap CI over the 20
+      EEG participants, one-tailed test against the group-mean null, and cluster-mass correction
+      over time (cluster-forming and cluster <i>p</i> &lt; .05). Display smoothing 27.5 ms.</li>
+  <li><b>Topography.</b> Raw betas and activation patterns of each fit, averaged over fMRI
+      participants, then over EEG participants, then within 50 ms bins (100–500 ms). They are
+      defined and read as in <a href="#topo-meaning">§2</a>: the pattern is computed from the
+      raw betas and is each channel's correlation with the decoded ROI response. Red means
+      higher voltage when the decoder predicts a larger fMRI response in that ROI. Only the
+      patterns, and only in framed windows, should be interpreted.</li>
+</ol>
+
+<h3 id="roi-time">Time course</h3>
+<figure>
+  <img src="figures/roi_decoding/supplement_rois_timecourse.png"
+       alt="Six panels of chance-corrected R-squared over time, one per ROI. EVC rises at about 60 ms to a peak near 0.11 at 110 ms. MT, LOC, EBA, pSTS-SI and aSTS-SI stay below 0.02, with EBA, pSTS-SI and aSTS-SI significant from about 125 ms and MT and LOC from about 375 ms.">
+  <figcaption><b>Prediction of fMRI ROI responses from EEG (n = 20 EEG × 4 fMRI participants).</b>
+  Line: group-mean chance-corrected test-set <i>R</i>². Shading: 95% bootstrap CI over EEG
+  participants. Bars: significant clusters (one-tailed permutation test with refit null,
+  cluster-corrected <i>p</i> &lt; .05); the label gives the first onset. Dashed lines: video onset
+  and offset. Display smoothing 27.5 ms.</figcaption>
+</figure>
+<table>
+  <tr><th>ROI</th><th>Significant clusters (ms)</th><th>Peak <i>R</i>² (time)</th><th>Chance level (raw <i>R</i>²)</th></tr>
+  <tr><td>EVC</td><td class="num">62.5–797.5</td><td class="num">0.119 (112.5 ms)</td><td class="num">−0.020</td></tr>
+  <tr><td>EBA</td><td class="num">122.5–292.5, 355–435, 460–517.5</td><td class="num">0.018 (172.5 ms)</td><td class="num">−0.011</td></tr>
+  <tr><td>aSTS-SI</td><td class="num">125–175, 225–665</td><td class="num">0.015 (500 ms)</td><td class="num">−0.003</td></tr>
+  <tr><td>pSTS-SI</td><td class="num">130–182.5, 327.5–440, 457.5–597.5</td><td class="num">0.014 (157.5 ms)</td><td class="num">−0.003</td></tr>
+  <tr><td>LOC</td><td class="num">372.5–445, 460–610, 622.5–832.5</td><td class="num">0.014 (172.5 ms)</td><td class="num">−0.008</td></tr>
+  <tr><td>MT</td><td class="num">377.5–780</td><td class="num">0.016 (532.5 ms)</td><td class="num">−0.015</td></tr>
+</table>
+<p style="font-size:14px;color:var(--muted)">Peaks: maximum of the unsmoothed group curve at
+t ≥ 0. Chance level: mean of the group null on the raw <i>R</i>² scale, averaged over time.
+As with the features, it is below 0 because the train/test mean of each ROI's response
+differs.</p>
+
+<h3 id="roi-topo">Topography</h3>
+<figure>
+  <img src="figures/roi_decoding/roi_pattern_topo.png"
+       alt="Grid of activation-pattern scalp maps, six ROIs by eight 50 ms windows from 100 to 500 ms. EVC is occipital-positive; MT and LOC become central-positive and frontal-negative after 350 ms; EBA is right-central-positive; pSTS-SI and aSTS-SI are frontal-positive and posterior-negative.">
+  <figcaption><b>Activation patterns, 100–500 ms</b> (computed from the raw betas; see
+  <a href="#topo-meaning">§2 Methods</a>). The correlation of each channel with the
+  decoded signal, averaged over fMRI and EEG participants. Each row has its own symmetric colour
+  scale. A frame means the ROI's decoding was significant at more than half of the time points in
+  that window.</figcaption>
+</figure>
+<details>
+  <summary>Raw ridge weights (not interpretable as sources)</summary>
+  <figure>
+    <img src="figures/roi_decoding/roi_beta_topo.png" alt="Grid of scalp maps of the raw ridge weights for the same ROIs and windows.">
+    <figcaption>Ridge weights (z-scored EEG → z-scored ROI response), averaged over participants.
+    Use the activation patterns for interpretation (Haufe et al., 2014).</figcaption>
+  </figure>
+</details>
+
+<h3 id="roi-changes">Changes from the manuscript</h3>
+<div class="note">
+  The ROI figure in the manuscript (<code>main.tex</code>, Fig. "fMRI average ROI activity
+  prediction", <code>supplement_rois_timecourse.pdf</code>) was made with the previous pipeline.
+  It has the same changes as the feature decoding (§2): the permutation null and the CI changed.
+  <table>
+    <tr><th></th><th>Manuscript</th><th>Current</th></tr>
+    <tr><td>Model</td><td>Ridge on PCA-rotated channels, α 10<sup>−5</sup>–10<sup>30</sup>, LOO Pearson <i>r</i> (DeepJuice)</td>
+        <td>Ridge on z-scored channels, α 10<sup>−1</sup>–10<sup>7</sup>, LOO squared error</td></tr>
+    <tr><td>Score</td><td>Pearson <i>r</i></td><td>Chance-corrected <i>R</i>²</td></tr>
+    <tr class="key"><td><b>Permutation null</b></td><td><b>Shuffle at scoring</b> (predictions vs. shuffled test responses)</td>
+        <td><b>Shuffle before the fit</b> (training responses shuffled, whole fit rerun)</td></tr>
+    <tr class="key"><td><b>CI</b></td><td><b>Bootstrap over test videos</b>, averaged over participants</td>
+        <td><b>Bootstrap over EEG participants</b></td></tr>
+    <tr><td>Cluster correction</td><td>Max cluster sum "across time windows and regressions performed"</td>
+        <td>Max cluster mass over time, separately for each ROI</td></tr>
+  </table>
+  <table>
+    <tr><th>ROI</th><th>Onset, manuscript (<i>r</i>)</th><th>Onset, current (<i>R</i>²)</th></tr>
+    <tr><td>EVC</td><td class="num">60 ms</td><td class="num">62.5 ms</td></tr>
+    <tr><td>EBA</td><td class="num">112 ms</td><td class="num">122.5 ms</td></tr>
+    <tr><td>aSTS-SI</td><td class="num">115 ms</td><td class="num">125 ms</td></tr>
+    <tr><td>pSTS-SI</td><td class="num">125 ms</td><td class="num">130 ms</td></tr>
+    <tr class="key"><td><b>LOC</b></td><td class="num">130 ms</td><td class="num"><b>372.5 ms</b></td></tr>
+    <tr><td>MT</td><td class="num">310 ms</td><td class="num">377.5 ms</td></tr>
+  </table>
+  The early/late split between EVC and the rest still holds, and EBA, pSTS-SI and aSTS-SI still
+  come online together at ~125 ms. <b>LOC no longer does</b>: its early ~170 ms bump does not reach
+  significance, and its onset moves to 372.5 ms. The manuscript text ("mid-level regions (EBA and
+  LOC) are significantly predicted at the same time as anterior regions in the STS") needs
+  revising for LOC.
+</div>
+<details>
+  <summary>Manuscript ROI figure (previous pipeline, Pearson <i>r</i>), for reference</summary>
+  <figure>
+    <object data="figures/roi_decoding/manuscript_rois_timecourse_pearson.pdf" type="application/pdf" width="100%" height="700">
+      <p><a href="figures/roi_decoding/manuscript_rois_timecourse_pearson.pdf">Open the PDF</a>.</p>
+    </object>
+    <figcaption><code>reports/writing/manuscript/figures/supplement_rois_timecourse.pdf</code>
+    (<a href="figures/roi_decoding/manuscript_rois_timecourse_pearson.pdf">open separately</a>).
+    The y-axis is Pearson <i>r</i>, so compare timing, not height.</figcaption>
+  </figure>
+</details>
+
+<h3 id="roi-files">Code &amp; outputs</h3>
+<table>
+  <tr><th>Step</th><th>Code</th><th>Output</th></tr>
+  <tr><td>Per-participant decoding + null</td><td><code>scripts/fmri_regression.py</code></td>
+      <td><code>data/interim/fMRIRegression/sub-XX_rois.parquet</code>,<br><code>data/interim/ROIBetas/</code></td></tr>
+  <tr><td>Group stats + time course</td><td><code>scripts/plot_roi_decoding.py</code></td>
+      <td><code>data/interim/PlotROIDecoding/roi_decoding_timecourse.csv</code>,<br><code>…/supplement_rois_timecourse.{pdf,png}</code></td></tr>
+  <tr><td>Topographies</td><td><code>scripts/plot_roi_betas_topo.py</code> (with <code>--decoding_csv data/interim/PlotROIDecoding/roi_decoding_timecourse.csv</code>)</td>
+      <td><code>data/interim/PlotROIBetas/roi_{pattern,beta}_topo.{pdf,png}</code></td></tr>
+</table>
+</section>
+
+<!-- ================================================================== -->
+<section id="voxelwise">
+<h2>4. Whole-brain voxelwise decoding ("baguette" plots) <span class="tag" style="background:#e6f4ea;border-color:#57ab5a;color:#1a5e2a">in manuscript</span></h2>
+
+<p><b>Question.</b> Without restricting to ROIs, where on the cortex can the fMRI response be
+predicted from the EEG, and how does that change over the first 350 ms?</p>
+
+<div class="banner"><b>Two things differ from the time-resolved ROI analysis.</b>
+<ol style="margin:6px 0 0;padding-left:20px">
+  <li><b>The regression is only fit in a few time windows, not at every time point.</b> The EEG
+      is averaged within 50 ms windows, and one model per window is fit to every voxel. Seven
+      windows start at 0, 50, …, 300 ms (covering 0–350 ms); the baguette plots show the six
+      starting at 50–300 ms. The number under each brain is the window <b>start</b>, so "100"
+      means the EEG averaged over 100–150 ms. Nothing after 350 ms is computed. The windows are
+      tested separately, with no correction across the 7 windows.</li>
+  <li><b>The cluster correction is over space, done in the volume, and only drawn on the
+      surface.</b> Permutation cluster correction is run separately for each fMRI participant
+      and window, in that participant's 3D voxel space: 26-connected clusters of voxels with
+      <i>p</i> &lt; .01, compared against the largest cluster mass of each of 1,000 shuffles.
+      The surface maps are a projection of that result for display: the volume values are sampled
+      between the white and pial surfaces, and the significant-cluster mask is sampled the same
+      way. A cluster that is one connected piece in the volume can therefore look fragmented on
+      the inflated surface, or reach across a sulcus. <b>No clustering is done on the surface
+      mesh</b>, and the white outlines are not surface clusters.</li>
+</ol></div>
+
+<h3 id="vox-methods">Methods</h3>
+<ol>
+  <li><b>EEG.</b> For each participant, repetition-averaged EEG averaged within each 50 ms window
+      (64 channels), z-scored with the training videos' statistics.</li>
+  <li><b>Targets.</b> Every voxel of each fMRI participant (12 mm FWHM smoothed responses;
+      39,315–49,501 voxels per participant), z-scored with the training videos' statistics.</li>
+  <li><b>Model and score.</b> As in §3: ridge with α chosen per voxel by leave-one-out squared
+      error (10<sup>−1</sup>–10<sup>7</sup>), trained on 200 videos and scored on 50 with
+      <i>R</i>².</li>
+  <li><b>Null.</b> Training fMRI responses shuffled across training videos and refit,
+      <b>1,000</b> shuffles (5,000 for the ROI and feature analyses), the same for every EEG
+      participant and window.</li>
+  <li><b>Statistics, separately for each fMRI participant</b> (inference over stimuli, fixed over
+      the 20 EEG participants). Chance-corrected <i>R</i>² per voxel, averaged over EEG
+      participants. Voxelwise one-tailed <i>p</i> against the matching average null. Cluster-mass
+      correction in the volume (see the box above), with cluster-forming <i>p</i> &lt; .01
+      (stricter than the <i>p</i> &lt; .05 used for clusters over time) and cluster
+      <i>p</i> &lt; .05.</li>
+  <li><b>Display.</b> Chance-corrected <i>R</i>² projected to each participant's own inflated right
+      hemisphere (lateral and ventral views). Only positive values are coloured. White outline:
+      significant clusters. Each participant has their own colour scale.</li>
+</ol>
+
+<h3 id="vox-baguettes">Baguette plots (right hemisphere, one per fMRI participant)</h3>
+<p>Top row of each plot: lateral view. Bottom row: ventral view. Time runs left to right.</p>
+<figure><img src="figures/voxelwise/sub-01_decoding_baguette.jpg" alt="fMRI participant 1: lateral and ventral surface maps for windows starting 50 to 300 ms. Predictable voxels start at the occipital pole and spread along the lateral occipital and temporal cortex from about 150 ms.">
+  <figcaption><b>fMRI participant 1.</b></figcaption></figure>
+<figure><img src="figures/voxelwise/sub-02_decoding_baguette.jpg" alt="fMRI participant 2: same layout; occipital prediction at 50 to 100 ms spreading laterally and ventrally, with significant clusters along the lateral temporal cortex by 200 to 300 ms.">
+  <figcaption><b>fMRI participant 2.</b></figcaption></figure>
+<figure><img src="figures/voxelwise/sub-03_decoding_baguette.jpg" alt="fMRI participant 3: same layout and pattern.">
+  <figcaption><b>fMRI participant 3.</b></figcaption></figure>
+<figure><img src="figures/voxelwise/sub-04_decoding_baguette.jpg" alt="fMRI participant 4: same layout and pattern.">
+  <figcaption><b>fMRI participant 4.</b></figcaption></figure>
+
+<table>
+  <tr><th>Window (ms)</th><th>sub-01</th><th>sub-02</th><th>sub-03</th><th>sub-04</th></tr>
+  <tr><td>0–50</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td class="num">0</td></tr>
+  <tr><td>50–100</td><td class="num">586</td><td class="num">3,461</td><td class="num">938</td><td class="num">3,501</td></tr>
+  <tr><td>100–150</td><td class="num">1,478</td><td class="num">2,659</td><td class="num">2,610</td><td class="num">5,113</td></tr>
+  <tr><td>150–200</td><td class="num">4,189</td><td class="num">9,858</td><td class="num">10,102</td><td class="num">9,185</td></tr>
+  <tr><td>200–250</td><td class="num">4,160</td><td class="num">8,151</td><td class="num">7,853</td><td class="num">10,103</td></tr>
+  <tr><td>250–300</td><td class="num">2,710</td><td class="num">9,131</td><td class="num">8,545</td><td class="num">7,770</td></tr>
+  <tr><td>300–350</td><td class="num">3,614</td><td class="num">10,343</td><td class="num">11,294</td><td class="num">9,246</td></tr>
+  <tr><td><i>Voxels analysed</i></td><td class="num">39,315</td><td class="num">40,772</td><td class="num">49,279</td><td class="num">49,501</td></tr>
+</table>
+<p style="font-size:14px;color:var(--muted)">Voxels in significant clusters (cluster-corrected
+<i>p</i> &lt; .05). No voxels in the 0–50 ms window, as expected before the visual response
+arrives. Small at 50–100 ms (occipital), and largest from 150 ms on, when significant voxels
+spread along the lateral occipito-temporal cortex. This matches the ROI result: EVC first, the
+lateral regions from ~125 ms.</p>
+
+<details>
+  <summary>Manuscript whole-brain figure (previous pipeline), for reference</summary>
+  <figure>
+    <object data="figures/voxelwise/manuscript_whole_brain.pdf" type="application/pdf" width="100%" height="700">
+      <p><a href="figures/voxelwise/manuscript_whole_brain.pdf">Open the PDF</a>.</p>
+    </object>
+    <figcaption><code>reports/writing/manuscript/figures/supplemental_whole_brain.pdf</code>
+    (<a href="figures/voxelwise/manuscript_whole_brain.pdf">open separately</a>). In the manuscript
+    methods the maps are averaged over EEG participants for each fMRI participant, and no spatial
+    cluster correction is described. The current maps add the volume cluster correction and use
+    chance-corrected <i>R</i>² instead of Pearson <i>r</i>.</figcaption>
+  </figure>
+</details>
+
+<h3 id="vox-files">Code &amp; outputs</h3>
+<table>
+  <tr><th>Step</th><th>Code</th><th>Output</th></tr>
+  <tr><td>Voxelwise fits, null, cluster correction</td><td><code>scripts/voxelwise_regression.py --analysis decoding --window_start W</code> (W = 0 … 300)</td>
+      <td><code>data/interim/VoxelwiseRegression/decoding_win-WWW*</code></td></tr>
+  <tr><td>Surface projection</td><td><code>scripts/plot_voxelwise.py</code></td>
+      <td><code>data/interim/PlotVoxelwise/decoding/{lateral,ventral,medial}-rh/</code></td></tr>
+  <tr><td>Baguette figures</td><td><code>scripts/plot_baguette.py --name decoding</code></td>
+      <td><code>data/interim/PlotBaguette/decoding/sub-0X_baguette_plot.png</code></td></tr>
+</table>
+<p style="font-size:14px;color:var(--muted)">The same pipeline also ran back-to-back maps for each
+feature, AlexNet and motion energy: see <a href="#b2b-vox">§5</a>.</p>
+</section>
+
+<!-- ================================================================== -->
+<section id="back2back">
+<h2>5. Back-to-back regression: which features explain the EEG-predicted fMRI <span class="tag" style="background:#e6f4ea;border-color:#57ab5a;color:#1a5e2a">in manuscript</span></h2>
+
+<p><b>Question.</b> §3 asks <i>when</i> each region's fMRI response is in the EEG. This analysis
+asks <i>what</i> is in it: at each time point, how much of the part of a region's response that
+the EEG predicts can a stimulus feature explain? A feature that explains it links that feature
+to that region (from the fMRI) at that time (from the EEG).</p>
+
+<div class="summary">
+<ul>
+  <li><b>EVC carries the low-level models early and strongly.</b> Motion energy (onset 58 ms, peak
+      chance-corrected <i>R</i>² = 0.149) and AlexNet-conv2 (65 ms, 0.090) are 10–100× larger than
+      any other feature × ROI result. Object directedness (70 ms, 0.022) follows the same early
+      time course.</li>
+  <li><b>Spatial expanse and agent distance appear in every region at ~115–160 ms,</b> with
+      <i>R</i>² of only 0.001–0.004 outside EVC.</li>
+  <li><b>Communication is earliest in aSTS-SI</b> (210 ms, <i>R</i>² = 0.005, sustained until
+      ~700 ms). It is also significant later in MT (308 ms), pSTS-SI (395 ms) and LOC (542 ms),
+      so it is no longer specific to aSTS-SI (see <a href="#b2b-changes">changes</a>).</li>
+  <li><b>Joint action and valence are never significant</b>, in any ROI or voxelwise.</li>
+  <li><b>The voxelwise maps agree:</b> AlexNet and motion energy from the 50 ms window; spatial
+      expanse, agent distance and object directedness jump at the 150 ms window (20–42% of
+      voxels); the social features have few or no significant voxels.</li>
+  <li>No topographies for this analysis. For the ratings, the channel pattern is the same for
+      every ROI (the rating times a weight), so it adds nothing to §2.</li>
+</ul>
+</div>
+
+<h3 id="b2b-methods">Methods</h3>
+<ol>
+  <li><b>Stage 1: EEG → fMRI, within the training videos.</b> 5-fold cross-validation over the
+      200 training videos. In each fold, ridge (as in §3) predicts each ROI target (6 ROIs × 4 fMRI
+      participants) from the EEG at that time point. Each training video gets an
+      <b>out-of-fold EEG-based prediction</b> of its fMRI response. The test videos are not
+      used.</li>
+  <li><b>Stage 2: feature → EEG-predicted fMRI.</b> On the training videos, ridge predicts those
+      EEG-based predictions from one feature: a rating (one column), or AlexNet-conv2 or motion
+      energy (reduced with PCA fit on the training videos). Features are z-scored with training
+      statistics. The penalty is chosen by leave-one-out squared error, as in every other
+      analysis (the ratings were fit with OLS before).</li>
+  <li><b>Score.</b> The stage-2 model is applied to the 50 test videos' feature values and
+      scored against the <b>real</b> test fMRI response, with <i>R</i>². So a high score needs
+      two things: the feature explains what the EEG predicts about the region, and that part
+      also predicts the measured response in new videos.</li>
+  <li><b>Null.</b> The feature is shuffled across training videos and stage 2 refit; stage 1 is
+      unchanged (5,000 shuffles, the same for every EEG participant and time point). This tests
+      whether the feature explains the EEG-predicted fMRI beyond chance; it does not test the
+      EEG → fMRI step, which §3 does.</li>
+  <li><b>Group statistics.</b> As in §3: per EEG participant, <i>R</i>² and null averaged over
+      the 4 fMRI participants; chance-corrected <i>R</i>²; 95% bootstrap CI over the 20 EEG
+      participants; one-tailed test against the group-mean null; cluster-mass correction over
+      time, separately for each feature and ROI. Onset = start of the first significant
+      cluster. No correction across the 10 features × 6 ROIs.</li>
+  <li><b>Voxelwise version.</b> The same two stages for every voxel, in the 50 ms windows of §4
+      (EEG averaged within the window), with 1,000 shuffles and the volume cluster correction of
+      §4, separately for each fMRI participant.</li>
+</ol>
+
+<h3 id="b2b-roi">ROI time courses</h3>
+<p>All 10 features in all 6 ROIs would be 60 curves whose heights differ by 100×. Two compact
+views instead: an overview of everything that is significant, and line plots of four features
+across all ROIs. The full per-ROI plots are collapsed below.</p>
+
+<figure><img src="figures/back2back/b2b_roi_raster.png" alt="Six raster panels, one per ROI, rows are the ten features and x is time from -200 to 1000 ms. Coloured cells mark significant time points. In EVC, AlexNet, motion energy and object directedness start before 70 ms; spatial expanse and agent distance start around 150 ms in every ROI; communication is significant from 210 ms in aSTS-SI and later in MT, pSTS-SI and LOC. Joint action and valence are never significant.">
+  <figcaption><b>Overview: every feature × ROI.</b> One row per feature; only time points in a
+  significant cluster are coloured. <b>Colour is relative to the row's own peak</b>
+  (display-smoothed chance-corrected <i>R</i>² divided by its maximum after 0 ms), so a row shows
+  <i>when</i> its effect is strong, not how strong it is. The absolute peak <i>R</i>² and the
+  onset are printed on the right: compare rows with those numbers, not with the colours.
+  Grey: not significant. Dashed lines: video onset and offset.</figcaption></figure>
+
+<figure><img src="figures/back2back/b2b_roi_selected.png" alt="Six line-plot panels, one per ROI, each with its own y-axis, for AlexNet-conv2, motion energy, agent distance and communication. Motion energy peaks at 0.14 and AlexNet at 0.09 in EVC around 110 ms; in other ROIs all four features stay below 0.01. Communication rises latest, most clearly in aSTS-SI.">
+  <figcaption><b>Four features, low to high level, in every ROI</b> (like manuscript Figure 4,
+  with one more feature and all six ROIs). AlexNet-conv2 and motion energy (low-level), agent
+  distance (mid-level), communication (high-level). <b>Each panel has its own y-axis</b>: EVC
+  goes to 0.15, the others to ~0.01. Bands: 95% bootstrap CI over EEG participants. Bars below:
+  significant clusters (onsets in the overview above). Spatial expanse, left out here, has about
+  the same time course as agent distance (see the overview).</figcaption></figure>
+
+<table>
+  <tr><th>Feature</th><th>EVC</th><th>MT</th><th>LOC</th><th>EBA</th><th>pSTS-SI</th><th>aSTS-SI</th></tr>
+  <tr><td>AlexNet-conv2</td><td class="num"><b>65</b></td><td class="num">–</td><td class="num">–</td><td class="num">255</td><td class="num">232</td><td class="num">195</td></tr>
+  <tr><td>motion energy</td><td class="num"><b>58</b></td><td class="num">130</td><td class="num">172</td><td class="num">130</td><td class="num">268</td><td class="num">–</td></tr>
+  <tr><td>spatial expanse</td><td class="num">152</td><td class="num">158</td><td class="num">155</td><td class="num">158</td><td class="num">135</td><td class="num">122</td></tr>
+  <tr><td>object directedness</td><td class="num"><b>70</b></td><td class="num">–</td><td class="num">–</td><td class="num">–</td><td class="num">–</td><td class="num">–</td></tr>
+  <tr><td>agent distance</td><td class="num">155</td><td class="num">115</td><td class="num">155</td><td class="num">142</td><td class="num">135</td><td class="num">138</td></tr>
+  <tr><td>facingness</td><td class="num">–</td><td class="num">–</td><td class="num">–</td><td class="num">–</td><td class="num">–</td><td class="num">332</td></tr>
+  <tr><td>joint action</td><td class="num">–</td><td class="num">–</td><td class="num">–</td><td class="num">–</td><td class="num">–</td><td class="num">–</td></tr>
+  <tr><td>communication</td><td class="num">–</td><td class="num">308</td><td class="num">542</td><td class="num">–</td><td class="num">395</td><td class="num"><b>210</b></td></tr>
+  <tr><td>valence</td><td class="num">–</td><td class="num">–</td><td class="num">–</td><td class="num">–</td><td class="num">–</td><td class="num">–</td></tr>
+  <tr><td>arousal</td><td class="num">–</td><td class="num">150</td><td class="num">278</td><td class="num">165</td><td class="num">–</td><td class="num">–</td></tr>
+</table>
+<p style="font-size:14px;color:var(--muted)">Onset (ms, rounded to whole ms) of the first significant
+cluster; –: not significant. Peak chance-corrected <i>R</i>² is ≤ 0.007 everywhere except EVC
+motion energy (0.149), AlexNet (0.090) and object directedness (0.022).</p>
+
+<details>
+  <summary>Full time courses, all features, one figure per ROI</summary>
+  <figure><img src="figures/back2back/supplemental_EVC_timecourse.png" alt="EVC: all ten features.">
+    <figcaption><b>EVC.</b></figcaption></figure>
+  <figure><img src="figures/back2back/supplemental_MT_timecourse.png" alt="MT: all ten features.">
+    <figcaption><b>MT.</b></figcaption></figure>
+  <figure><img src="figures/back2back/supplemental_LOC_timecourse.png" alt="LOC: all ten features.">
+    <figcaption><b>LOC.</b></figcaption></figure>
+  <figure><img src="figures/back2back/supplemental_EBA_timecourse.png" alt="EBA: all ten features.">
+    <figcaption><b>EBA.</b></figcaption></figure>
+  <figure><img src="figures/back2back/supplemental_pSTS_timecourse.png" alt="pSTS-SI: all ten features.">
+    <figcaption><b>pSTS-SI.</b></figcaption></figure>
+  <figure><img src="figures/back2back/supplemental_aSTS_timecourse.png" alt="aSTS-SI: all ten features.">
+    <figcaption><b>aSTS-SI.</b></figcaption></figure>
+</details>
+
+<h3 id="b2b-vox">Voxelwise maps</h3>
+<p>Ten features × seven windows × four participants × two views is 560 brains. The two views
+below cover them: a count of significant voxels for everything, then one compact brain grid per
+fMRI participant (lateral view only). The windows and the volume cluster correction are as in
+<a href="#voxelwise">§4</a>; the same caveats apply.</p>
+
+<figure><img src="figures/back2back/b2b_vox_percent_sig.png" alt="Four heatmaps, one per fMRI participant, features by window start. AlexNet and motion energy have 7 to 29 percent significant voxels from the 50 ms window; spatial expanse and agent distance jump to 14 to 42 percent at the 150 ms window; object directedness rises from 50 to 150 ms; facingness, joint action, communication, valence and arousal stay below 9 percent.">
+  <figcaption><b>Percentage of voxels in significant clusters</b> (cluster-corrected
+  <i>p</i> &lt; .05), per fMRI participant. Column = window start (100 means 100–150 ms).</figcaption></figure>
+
+<div class="note">
+  <ul style="margin:0;padding-left:20px">
+    <li><b>Consistent with the ROIs:</b> low-level models from the 50 ms window, spatial expanse
+        and agent distance jumping at 150 ms, little for the social features.</li>
+    <li><b>Facingness</b> has 2–8% significant voxels in the 100–150 ms window in three of four
+        participants, and almost none after. Facingness is not significant in any ROI at that
+        time. It is either outside the ROIs or a false positive; it is worth a look in the maps.</li>
+    <li><b>The 0–50 ms window is not empty.</b> In sub-02 to sub-04, 2–4% of voxels are
+        significant for spatial expanse, agent distance (and AlexNet in sub-02). The visual
+        response cannot have reached cortex by then; these may be false positives. With 1,000
+        shuffles, no correction across windows and 10 features, some are expected. The
+        per-feature brains below show where they are.</li>
+  </ul>
+</div>
+
+<p>In the grids below, the rows are features and the columns are windows (50–350 ms). White
+outlines mark significant clusters. <b>Each row has its own colour scale</b>: the 99th
+percentile of that feature's positive scores in that participant. So a feature with nothing
+significant still fills its scale. Valence and facingness look as bright as spatial expanse
+even though their scale tops out ~10× lower (see each row's colour bar). Read significance from
+the outlines only.</p>
+<figure><img src="figures/back2back/b2b_vox_grid_sub-02.jpg" alt="fMRI participant 2: grid of lateral right-hemisphere surfaces, ten features by six windows. AlexNet, motion energy and object directedness have outlined clusters at the occipital pole from 50 ms; spatial expanse and agent distance have large outlined clusters over lateral occipito-temporal cortex at 150 to 200 ms; communication and arousal have a few small outlined clusters at 300 to 350 ms.">
+  <figcaption><b>fMRI participant 2</b> (most significant voxels), lateral view of the right hemisphere.</figcaption></figure>
+<details>
+  <summary>The same grid for fMRI participants 1, 3 and 4</summary>
+  <figure><img src="figures/back2back/b2b_vox_grid_sub-01.jpg" alt="fMRI participant 1: same layout.">
+    <figcaption><b>fMRI participant 1.</b></figcaption></figure>
+  <figure><img src="figures/back2back/b2b_vox_grid_sub-03.jpg" alt="fMRI participant 3: same layout.">
+    <figcaption><b>fMRI participant 3.</b></figcaption></figure>
+  <figure><img src="figures/back2back/b2b_vox_grid_sub-04.jpg" alt="fMRI participant 4: same layout.">
+    <figcaption><b>fMRI participant 4.</b></figcaption></figure>
+</details>
+<p style="font-size:14px;color:var(--muted)">Full baguettes (lateral and ventral, one per feature
+and participant) are in <code>data/interim/PlotBaguette/back2back_feature-*/</code>; they are not
+copied into the report (40 large images).</p>
+
+<h3 id="b2b-changes">Changes from manuscript</h3>
+<div class="note">
+  <table>
+    <tr><th></th><th>Manuscript</th><th>Current</th></tr>
+    <tr><td>Stage 1 (EEG → fMRI)</td><td>5-fold CV within training videos, ridge</td><td>Same, with the ridge of §2–3 (α by LOO squared error)</td></tr>
+    <tr><td>Stage 2 for ratings</td><td>OLS</td><td>Ridge, α by LOO squared error (AlexNet, motion energy: ridge in both)</td></tr>
+    <tr><td>Score</td><td>Pearson <i>r</i></td><td>Chance-corrected <i>R</i>²</td></tr>
+    <tr class="key"><td><b>Permutation null</b></td><td><b>Shuffle at scoring</b> (test predictions vs. shuffled test fMRI)</td>
+        <td><b>Feature shuffled before stage 2</b>, stage 2 refit</td></tr>
+    <tr class="key"><td><b>CI</b></td><td><b>Bootstrap over test videos</b></td><td><b>Bootstrap over EEG participants</b></td></tr>
+    <tr><td>Voxelwise version</td><td>Not in the manuscript</td><td>50 ms windows, volume cluster correction</td></tr>
+  </table>
+  <table>
+    <tr><th>Onset (manuscript text)</th><th>Manuscript (<i>r</i>)</th><th>Current (<i>R</i>²)</th></tr>
+    <tr><td>EVC AlexNet-conv2</td><td class="num">68 ms</td><td class="num">65 ms</td></tr>
+    <tr><td>EVC motion energy</td><td class="num">60 ms</td><td class="num">58 ms</td></tr>
+    <tr><td>MT motion energy</td><td class="num">140 ms</td><td class="num">130 ms</td></tr>
+    <tr class="key"><td><b>MT arousal</b></td><td class="num">305 ms</td><td class="num"><b>150 ms</b></td></tr>
+    <tr class="key"><td><b>LOC motion energy</b></td><td class="num">268 ms</td><td class="num"><b>172 ms</b></td></tr>
+    <tr><td>LOC spatial expanse</td><td class="num">160 ms</td><td class="num">155 ms</td></tr>
+    <tr><td>LOC agent distance</td><td class="num">160 ms</td><td class="num">155 ms</td></tr>
+    <tr class="key"><td><b>EBA motion energy</b></td><td class="num">302 ms</td><td class="num"><b>130 ms</b></td></tr>
+    <tr><td>pSTS-SI spatial expanse</td><td class="num">148 ms</td><td class="num">135 ms</td></tr>
+    <tr><td>pSTS-SI agent distance</td><td class="num">148 ms</td><td class="num">135 ms</td></tr>
+    <tr class="key"><td><b>aSTS-SI spatial expanse</b></td><td class="num">215 ms</td><td class="num"><b>122 ms</b></td></tr>
+    <tr><td>aSTS-SI agent distance</td><td class="num">150 ms</td><td class="num">138 ms</td></tr>
+    <tr><td>aSTS-SI communication</td><td class="num">195 ms</td><td class="num">210 ms</td></tr>
+  </table>
+  What holds: low-level models first and strongest in EVC; spatial expanse and agent distance at
+  a similar latency across LOTC and STS; communication earliest in aSTS-SI and later than the
+  social primitives everywhere.<br>
+  What needs revising in the manuscript text:
+  <ul style="margin:4px 0 0;padding-left:20px">
+    <li>"communication representations are present <b>only in aSTS-SI</b>": communication is now
+        also significant in MT, pSTS-SI and LOC, though later (308–542 ms) and weaker.</li>
+    <li>"feature representations in MT are relatively late": MT arousal and motion energy now start
+        at 130–150 ms, and EBA motion energy at 130 ms rather than 302 ms.</li>
+    <li>More feature × ROI pairs are significant than the text lists (e.g. spatial expanse and agent
+        distance in EVC and MT, arousal in LOC and EBA, AlexNet in the STS ROIs), mostly at
+        <i>R</i>² ≤ 0.003.</li>
+  </ul>
+</div>
+<details>
+  <summary>Manuscript Figure 4 (previous pipeline, Pearson <i>r</i>), for reference</summary>
+  <figure><img src="figures/back2back/manuscript_Figure4_pearson.png" alt="Manuscript Figure 4: EVC, LOC and aSTS-SI time courses for AlexNet-conv2, agent distance and communication.">
+    <figcaption><code>reports/writing/manuscript/figures/Figure4.png</code>. The y-axis is Pearson
+    <i>r</i>, so compare timing, not height.</figcaption></figure>
+</details>
+
+<h3 id="b2b-files">Code &amp; outputs</h3>
+<table>
+  <tr><th>Step</th><th>Code</th><th>Output</th></tr>
+  <tr><td>Per-participant two-stage fit + null</td><td><code>scripts/back_to_back.py -x '["&lt;feature&gt;"]'</code></td>
+      <td><code>data/interim/Back2Back/sub-XX_feature-&lt;feature&gt;.parquet</code></td></tr>
+  <tr><td>Group stats + per-ROI figures</td><td><code>scripts/plot_back2back.py</code></td>
+      <td><code>data/interim/PlotBack2Back/joint_decoding_timecourse.csv</code>,<br><code>…/supplemental_&lt;ROI&gt;_timecourse.{pdf,png}</code></td></tr>
+  <tr><td>Voxelwise fits + maps</td><td><code>scripts/voxelwise_regression.py --analysis back2back --feature F --window_start W</code>,<br><code>scripts/plot_voxelwise.py --name back2back_feature-F</code></td>
+      <td><code>data/interim/VoxelwiseRegression/back2back_feature-F_win-WWW*</code>,<br><code>data/interim/PlotVoxelwise/back2back_feature-F/</code></td></tr>
+  <tr><td>Compact overviews (this section)</td><td><code>scripts/plot_b2b_overview.py</code></td>
+      <td><code>data/interim/PlotBack2Back/overview/</code></td></tr>
+</table>
+</section>
+
+<!-- Next analysis goes here: copy an analysis <section>, give it a new id, add a nav entry ABOVE the
+     appendix entry, and register its figures in scripts/build_report.py.
+     The procedure-comparison section below must ALWAYS stay the last section of the report. -->
+
+<!-- ================================================================== -->
+<!-- LAST SECTION: keep this at the end of the report, below every analysis section. -->
+<section id="procedures">
+<h2>Appendix: comparing the regression procedures for feature decoding</h2>
+
+<div class="banner"><b>Significance for the repeated-CV procedure is invalid.</b> Its permutation
+null is too narrow: before stimulus onset, where there is no signal, 22.5% of time points come out
+<i>p</i> &lt; .05 instead of ~5%. Any <i>p</i>-value, significance bar or onset from the
+repeated-CV runs (<code>data/interim/*CV/</code>) should not be used. In this section the
+repeated-CV results are compared only on effect size (chance-corrected <i>R</i>²) and on the
+bootstrap CIs over participants, which do not depend on the null. Details
+<a href="#proc-null">below</a>.</div>
+
+<h3 id="proc-overview">The procedures</h3>
+<p>Four ways of decoding the feature ratings from the EEG have been implemented. All use ridge
+regression at each time point with the 64 channels as predictors.</p>
+<table>
+  <tr><th></th><th>A0. Previous / publication<br><span style="font-weight:400">commit <code>6d4e387</code></span></th>
+      <th>A. Fixed split<br><span style="font-weight:400">current, §2</span></th>
+      <th>B. Single-trial training<br><span style="font-weight:400">full run</span></th>
+      <th>C. Repeated CV<br><span style="font-weight:400">full run</span></th></tr>
+  <tr><td>Training data</td><td>200 training videos, 4-trial averages</td><td>Same as A0</td>
+      <td>200 training videos, every trial a sample, weighted 1/(its video's trials)</td>
+      <td>4 of 5 folds of all 250 videos; every trial a sample, weighted 1/(its video's trials)
+          so each video counts once</td></tr>
+  <tr><td>Evaluation data</td><td>50 test videos (~16-trial averages)</td><td>Same</td><td>Same</td>
+      <td>Held-out fold (50 videos, each its trial average: 4 trials for training-set videos,
+          16 for test-set videos). 5 folds × 10 repeats; scores averaged over the 50 folds</td></tr>
+  <tr><td>Model / penalty</td><td>Ridge on PCA-rotated channels; α 10<sup>−5</sup>–10<sup>30</sup>
+      by leave-one-out Pearson <i>r</i></td>
+      <td>Ridge on z-scored channels; α 10<sup>−1</sup>–10<sup>7</sup> by leave-one-out squared error</td>
+      <td>Same α grid; chosen by 5-fold leave-video-out CV</td>
+      <td>Same α grid; chosen by 5-fold leave-video-out CV inside each training set</td></tr>
+  <tr><td>Score</td><td>Pearson <i>r</i></td><td>Chance-corrected <i>R</i>²</td><td>Chance-corrected <i>R</i>²</td>
+      <td>Chance-corrected <i>R</i>²</td></tr>
+  <tr><td>Permutation null</td><td>Shuffle at scoring</td><td>Shuffle training ratings, refit (5,000)</td>
+      <td>As A: shuffle training ratings across the 200 videos, refit, α choice included (5,000)</td><td>Shuffle each fold's training ratings, refit; same 5,000 shuffle indices in every
+          fold; null = mean over the 50 folds</td></tr>
+  <tr><td>CI</td><td>Bootstrap over test videos</td><td>Bootstrap over participants</td>
+      <td>Bootstrap over participants</td><td>Bootstrap over participants</td></tr>
+  <tr class="key"><td><b>Significance valid?</b></td><td>Null misses the fit (see §2)</td>
+      <td><b>Yes</b>: calibrated (below)</td><td><b>Yes</b>: calibrated (below)</td><td><b>No</b>: null too narrow</td></tr>
+</table>
+
+
+<h3 id="proc-publication">Publication version (A0, Pearson <i>r</i>): for reference</h3>
+<p>The feature-decoding figures from the current publication version of the paper, made with the
+previous pipeline (A0). They are shown only for reference. The y-axis is Pearson <i>r</i> between
+predicted and true ratings, not chance-corrected <i>R</i>², so the values cannot be compared with
+the plots above or put on the same axes. Compare the <b>shape and timing</b> of the curves,
+not their heights. The CIs are bootstrapped over test videos and the null shuffles at scoring
+(see the table above). Neither matches the current statistics.</p>
+<figure class="narrow">
+  <img src="figures/procedures/publication_Figure2_pearson.png"
+       alt="Publication Figure 2: Pearson r over time for agent distance (peak about 0.32 at 180 ms, onset 128 ms) and communication (onset 250 ms).">
+  <figcaption><b>Publication Figure 2</b> (<code>reports/writing/manuscript/figures/Figure2.pdf</code>).
+  Agent distance (onset 128 ms) and communication (onset 250 ms), Pearson <i>r</i>. This figure is
+  currently commented out of <code>main.tex</code>.</figcaption>
+</figure>
+<figure>
+  <object data="figures/procedures/publication_features_timecourse_pearson.pdf" type="application/pdf"
+          width="100%" height="820">
+    <p>Your browser cannot show the PDF inline:
+    <a href="figures/procedures/publication_features_timecourse_pearson.pdf">open it</a>.</p>
+  </object>
+  <figcaption><b>Publication supplementary figure: all eight features</b>
+  (<code>reports/writing/manuscript/figures/supplement_features_timecourse.pdf</code>, Pearson
+  <i>r</i>; embedded PDF, <a href="figures/procedures/publication_features_timecourse_pearson.pdf">open
+  separately</a>). Also commented out of <code>supplement.tex</code>. The copy in
+  <code>reports/figures/FinalFigures/</code> is a slightly different later render (2025-03-25 vs.
+  2025-03-03).</figcaption>
+</figure>
+<table>
+  <tr><th>Feature</th><th>Onset, publication (A0, <i>r</i>)</th><th>Onset, current fixed split (A, <i>R</i>²)</th></tr>
+  <tr><td>Joint action</td><td class="num">100 ms</td><td class="num">242.5 ms</td></tr>
+  <tr><td>Spatial expanse</td><td class="num">112 ms</td><td class="num">107.5 ms</td></tr>
+  <tr><td>Agent distance</td><td class="num">128 ms</td><td class="num">120 ms</td></tr>
+  <tr><td>Valence</td><td class="num">158 ms</td><td class="num">192.5 ms</td></tr>
+  <tr><td>Object directedness</td><td class="num">188 ms</td><td class="num">170 ms</td></tr>
+  <tr><td>Communication</td><td class="num">250 ms</td><td class="num">225 ms</td></tr>
+  <tr><td>Arousal</td><td class="num">335 ms</td><td class="num">377.5 ms</td></tr>
+  <tr><td>Facingness</td><td class="num">not significant</td><td class="num">not significant</td></tr>
+</table>
+<p style="font-size:14px;color:var(--muted)">Publication onsets are taken from the (now commented-out)
+results text in <code>main.tex</code>. Under the current pipeline the visual features keep their
+early onsets. Joint action (100 → 242.5 ms) and valence (158 → 192.5 ms) are no longer early. Their
+publication onsets came from the shuffle-at-scoring null, which does not account for the fit. Neither
+column has a CI yet.</p>
+
+<h3 id="proc-results">Fixed split (A) vs. repeated CV (C)</h3>
+<figure>
+  <img src="figures/procedures/feature_procedure_comparison.png"
+       alt="Eight panels of raw held-out R-squared for the fixed split (black) and repeated CV (orange), each with a dashed line at its chance level. Both chance levels are below zero; for communication the fixed-split chance level is about minus 0.07 and the CV level about minus 0.03. The curves rise above their own chance lines at the same times.">
+  <figcaption><b>Raw held-out <i>R</i>² for the fixed split (black) and repeated CV (orange), n = 20.</b>
+  This plot is deliberately <b>not chance-corrected</b>, so the offset is visible. Solid line:
+  group-mean raw <i>R</i>². Band: 95% bootstrap CI over participants (of the raw values). Dashed
+  line, same colour: chance level, the group mean of that procedure's permutation null, i.e. the
+  <i>R</i>² a decoder reaches when the EEG carries no information about the rating. Decoding is
+  judged against each procedure's own dashed line, not against 0. No significance bars are drawn
+  because the CV null is invalid. Display smoothing 27.5 ms. (Elsewhere in the report, plots show
+  chance-corrected <i>R</i>², i.e. the distance between the solid and dashed lines.)</figcaption>
+</figure>
+<ul>
+  <li><b>Chance is below zero for both procedures.</b> With the fixed split, a held-out
+      <i>R</i>² is penalised whenever the mean rating of the 50 test videos differs from that of
+      the 200 training videos. This is worst for communication (chance −0.069) and facingness
+      (−0.027). Repeated CV has a smaller offset for communication (−0.031), but its offset is
+      larger for every other feature (−0.024 to −0.043). Each fold's held-out videos differ in
+      mean from its training videos, and <i>R</i>² is computed within each fold of 50 videos.
+      Neither procedure removes the offset. It only goes away after chance correction, which is
+      why the R² in §2 is chance-corrected.</li>
+  <li><b>Same time courses.</b> Both procedures find the same early visual peaks (~170 ms for
+      expanse and agent distance, ~190 ms for object directedness) and the same weak, later social
+      signals.</li>
+  <li><b>Lower peaks for the strong visual features with CV</b> (chance-corrected): expanse 0.077 vs. 0.110, agent
+      distance 0.059 vs. 0.112. Object directedness, arousal and the 500 ms communication ratings
+      are similar. A likely reason is that 4 of every 5 held-out videos in CV are training-set
+      videos, scored on noisy 4-trial averages instead of the 16-trial test averages, which lowers
+      <i>R</i>². This has not been tested directly.</li>
+  <li><b>Narrower CIs with CV.</b> Scoring 250 videos instead of 50 makes each participant's
+      estimate more precise. Six of the nine targets have a higher mean/SE ratio (table).</li>
+</ul>
+
+<table>
+  <tr><th rowspan="2">Feature</th><th colspan="2">A. Fixed split</th><th colspan="2">C. Repeated CV</th></tr>
+  <tr><th>Peak chance-corr. <i>R</i>² (ms)</th><th>mean/SE</th><th>Peak chance-corr. <i>R</i>² (ms)</th><th>mean/SE</th></tr>
+  <tr><td>Spatial expanse</td><td class="num">0.110 (167.5)</td><td class="num">5.4</td><td class="num">0.077 (167.5)</td><td class="num">6.0</td></tr>
+  <tr><td>Agent distance</td><td class="num">0.112 (175)</td><td class="num">6.7</td><td class="num">0.059 (170)</td><td class="num">6.5</td></tr>
+  <tr><td>Object directedness</td><td class="num">0.043 (192.5)</td><td class="num">4.4</td><td class="num">0.038 (192.5)</td><td class="num">8.2</td></tr>
+  <tr><td>Communication</td><td class="num">0.021 (565)</td><td class="num">2.3</td><td class="num">0.009 (662.5)</td><td class="num">2.1</td></tr>
+  <tr><td>Communication (500 ms ratings)</td><td class="num">0.016 (567.5)</td><td class="num">1.9</td><td class="num">0.014 (665)</td><td class="num">3.3</td></tr>
+  <tr><td>Arousal</td><td class="num">0.015 (430)</td><td class="num">2.0</td><td class="num">0.014 (230)</td><td class="num">3.3</td></tr>
+  <tr><td>Valence</td><td class="num">0.014 (207.5)</td><td class="num">3.0</td><td class="num">0.005 (312.5)</td><td class="num">1.9</td></tr>
+  <tr><td>Joint action</td><td class="num">0.012 (260)</td><td class="num">1.6</td><td class="num">0.008 (290)</td><td class="num">2.2</td></tr>
+  <tr><td>Facingness</td><td class="num">0.007 (370)</td><td class="num">0.7</td><td class="num">0.009 (342.5)</td><td class="num">2.0</td></tr>
+</table>
+<p style="font-size:14px;color:var(--muted)">Peak: the maximum (t ≥ 0) of the group-mean,
+chance-corrected time course. mean/SE: participants' mean in the 20 ms around that peak, divided by
+its SE across participants. Because the window is chosen at each procedure's own peak, this ratio
+is optimistic and only descriptive. It is not a test. Source:
+<code>data/interim/TrialPrototype/compare_cv_vs_fixed.csv</code>.</p>
+
+<details>
+  <summary>Repeated-CV time course as plotted by the pipeline (significance bars INVALID)</summary>
+  <div class="note"><b>Do not use the bars or onset labels in this figure.</b> They come from
+  the miscalibrated null. One sign of the problem: agent distance has a "significant" cluster at
+  −42 ms, before the video starts.</div>
+  <figure>
+    <img src="figures/procedures/cv_features_timecourse_INVALID_SIG.png"
+         alt="Repeated-CV feature decoding time courses with significance bars that are invalid, including a pre-stimulus cluster for agent distance at minus 42 ms.">
+    <figcaption>Output of <code>plot_feature_decoding.py</code> on the repeated-CV results. The lines
+    and CIs are valid; the significance bars are not.</figcaption>
+  </figure>
+</details>
+
+<h3 id="proc-null">Why the repeated-CV significance is invalid</h3>
+<p>Check: before stimulus onset (t &lt; 0) there is no stimulus information, so a calibrated null
+should give <i>z</i> = (score − null mean) / null SD with SD ≈ 1, and <i>p</i> &lt; .05 at ≈5% of
+time points (group level, uncorrected; <code>data/interim/TrialPrototype/null_calibration.py</code>):</p>
+<table>
+  <tr><th>Procedure</th><th>Pre-stimulus points</th><th><i>z</i> SD</th><th><i>p</i> &lt; .05</th>
+      <th>Null SD</th><th>Score SD</th></tr>
+  <tr><td>Features, fixed split</td><td class="num">720</td><td class="num">0.97</td><td class="num">6.4%</td><td class="num">0.0032</td><td class="num">0.0031</td></tr>
+  <tr><td>Features, fixed split, single trials (B)</td><td class="num">720</td><td class="num">1.00</td><td class="num">4.0%</td><td class="num">0.0027</td><td class="num">0.0026</td></tr>
+  <tr class="key"><td>Features, repeated CV</td><td class="num">720</td><td class="num"><b>2.47</b></td><td class="num"><b>22.5%</b></td><td class="num">0.0007</td><td class="num">0.0017</td></tr>
+  <tr><td>ROIs, fixed split</td><td class="num">480</td><td class="num">1.00</td><td class="num">4.2%</td><td class="num">0.0019</td><td class="num">0.0019</td></tr>
+  <tr><td>ROIs, fixed split, single trials (B)</td><td class="num">480</td><td class="num">0.91</td><td class="num">2.9%</td><td class="num">0.0016</td><td class="num">0.0015</td></tr>
+  <tr class="key"><td>ROIs, repeated CV</td><td class="num">480</td><td class="num"><b>2.18</b></td><td class="num"><b>14.8%</b></td><td class="num">0.0004</td><td class="num">0.0009</td></tr>
+</table>
+<p>The fixed-split nulls are calibrated, for 4-trial averages (A) and single trials (B). So
+single-trial training is not what breaks the CV null. The CV null's spread is about 2.5× too small compared with
+how much the real score actually varies when there is no signal. <b>Likely cause</b> (not yet
+confirmed): each fold applies the same shuffle indices to a different set of 200 training videos,
+so a given "permutation" is effectively a different random shuffle in each fold. Averaging 50
+nearly independent null fits shrinks the null's variance by a lot. The real score's fold-to-fold
+errors are positively correlated, because the folds reuse the same videos and trials, so averaging
+shrinks the real score's variance much less. A likely fix is to permute the video → rating
+mapping once over all 250 videos for each permutation, before the CV, so that every fold and
+repeat sees the same shuffled dataset. The null would then have the same dependence across folds
+as the real score. After that, the calibration check above should be rerun.</p>
+
+<h3 id="proc-singletrial">Single-trial training on the fixed split (B vs. A)</h3>
+<p>Full run on all 20 participants, with permutation nulls and bootstrap CIs
+(<code>scripts/cv_decoding.py --scheme fixed</code>). It uses the same split and the same test set
+as A, but the decoder is trained on single trials (each weighted 1/(its video's trials)) instead
+of 4-trial averages, and α is chosen by 5-fold leave-video-out CV. Its null is calibrated (z SD
+= 1.00 before stimulus onset; <a href="#proc-null">table above</a>), so <b>its significance is
+valid</b>, unlike repeated CV.</p>
+<div class="summary">
+<ul>
+  <li><b>No reliable gain or loss over 100–500 ms</b> (mean chance-corrected <i>R</i>², paired
+      <i>t</i> over 20 participants, all <i>p</i> ≥ .11). The largest differences: spatial expanse
+      −0.011 (B lower, <i>p</i> = .13) and object directedness +0.004 (B higher, <i>p</i> = .11).</li>
+  <li><b>The early peaks are lower with single trials.</b> Spatial expanse peaks at 0.085 vs. 0.110
+      and agent distance at 0.078 vs. 0.112, both at ~170 ms. The pointwise CI of the difference
+      excludes 0 for agent distance at 152–200 ms (B lower) and for object directedness at
+      ~90–150 ms (B higher). It is uncorrected and also excludes 0 at scattered points at
+      0–20 ms, where no difference is possible, so these are hints, not tests.</li>
+  <li><b>Some onsets change.</b> Object directedness gains an early cluster at 70 ms
+      (A: 170 ms). Arousal starts at 212.5 ms (A: 377.5 ms) and communication at 200 ms
+      (A: 225 ms). Valence is no longer significant (A: 192.5 ms), and joint action loses its
+      late cluster. These are the weak features, where a small shift moves a cluster across
+      threshold; neither procedure is clearly better.</li>
+  <li>Repeated CV (C) also trains on single trials. Since B ≈ A, the differences between A and C
+      come mostly from the evaluation scheme, not from the training samples.</li>
+</ul>
+</div>
+<figure>
+  <img src="figures/procedures/single_trial_vs_average.png"
+       alt="Eight panels of chance-corrected R-squared over time for the fixed split trained on 4-trial averages (black) and on single trials (green), with significance bars for each. The curves overlap closely; single trials have lower peaks at 170 ms for spatial expanse and agent distance, and an extra early cluster for object directedness.">
+  <figcaption><b>Fixed split, decoder trained on 4-trial averages (A, black) vs. single trials (B1,
+  green), n = 20.</b> Chance-corrected <i>R</i>² (each procedure against its own null), 95%
+  bootstrap CI over participants. Bars below: significant clusters (cluster-corrected over time,
+  as in §2); green row B1, black row A. The A curves are those of §2.</figcaption>
+</figure>
+<details>
+  <summary>Paired difference, single trials minus 4-trial averages</summary>
+  <figure>
+    <img src="figures/procedures/single_trial_minus_average.png"
+         alt="Eight panels of the paired difference in chance-corrected R-squared, single trials minus 4-trial averages. Negative dips for spatial expanse and agent distance around 170 ms; a positive bump for object directedness around 100 ms; elsewhere the bands include zero.">
+    <figcaption>B1 − A in chance-corrected <i>R</i>², per participant, then averaged, with 95%
+    bootstrap CI over participants. Pointwise and uncorrected, so descriptive only. Source:
+    <code>data/interim/PlotProcedureComparison/single_trial_comparison.csv</code>.</figcaption>
+  </figure>
+</details>
+<p style="font-size:14px;color:var(--muted)">Check against the prototype
+(<code>TrialPrototype/proto_trials.py</code>, method 2, unweighted trials): the group curves agree
+(<i>r</i> ≥ .985 per feature; 100–500 ms means within 0.0005 raw <i>R</i>²). Single
+participants and time points differ by up to 0.09, from the trial weighting and different inner
+folds changing the α chosen.</p>
+<details>
+  <summary>Other prototype variants</summary>
+  <p><code>proto_trials.py</code> also tried pseudo-trials of k trials (B<sub>k</sub>, k = 2:
+  pairs averaged, 5 redraws), and 10-fold CV over all 250 videos with every video cut to 4 trials
+  (C<sub>k</sub>, training on 4-trial averages or single trials). The variants other than B<sub>1</sub> and C<sub>1</sub>
+  (methods 1, 3 and 4 in the script) were run only on sub-06. They informed the choice of the full CV
+  procedure and are not compared here.
+  Their raw <i>R</i>² values are not chance-corrected, so comparisons that cross the train/test
+  boundary are confounded by the train/test difference in mean rating.</p>
+</details>
+
+<h3 id="proc-files">Code &amp; outputs</h3>
+<table>
+  <tr><th>Procedure</th><th>Code</th><th>Output</th></tr>
+  <tr><td>A0. Previous / publication</td><td><code>git show 6d4e387:scripts/feature_regression.py</code></td>
+      <td><code>reports/writing/manuscript/figures/{Figure2,supplement_features_timecourse}.pdf</code></td></tr>
+  <tr><td>A. Fixed split</td><td><code>scripts/feature_regression.py</code>, <code>src/regression.py</code></td>
+      <td><code>data/interim/FeatureRegression/</code>, <code>PlotFeatureDecoding/</code></td></tr>
+  <tr><td>B. Single trials, fixed split</td><td><code>scripts/cv_decoding.py --scheme fixed</code>, <code>plot_feature_decoding.py</code>;
+      comparison plots: <code>scripts/plot_single_trial_comparison.py</code>; prototype:
+      <code>data/interim/TrialPrototype/proto_trials.py</code></td><td><code>data/interim/FeatureRegressionST/</code>, <code>PlotFeatureDecodingST/</code>,
+      <code>fMRIRegressionST/</code>, <code>PlotROIDecodingST/</code>;<br>prototype: <code>TrialPrototype/sub-XX_m*.npz</code>,
+      <code>group_*_R2_*.csv</code></td></tr>
+  <tr><td>C. Repeated CV</td><td><code>scripts/cv_decoding.py</code>, <code>src/cv_decoding.py</code>
+      (<code>make cv_decoding</code>)</td>
+      <td><code>data/interim/FeatureRegressionCV/</code>, <code>PlotFeatureDecodingCV/</code>,
+      <code>FeatureBetasCV/</code></td></tr>
+  <tr><td>Comparison</td><td><code>scripts/plot_procedure_comparison.py</code>,
+      <code>TrialPrototype/compare_cv_vs_fixed.py</code>, <code>null_calibration.py</code></td>
+      <td><code>data/interim/PlotProcedureComparison/</code></td></tr>
+</table>
+</section>
+
+</main>
+</div>
+</body>
+</html>
