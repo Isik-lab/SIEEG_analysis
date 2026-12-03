@@ -32,6 +32,7 @@ from plot_reliability_topo import make_info, head_sphere
 ROIS = ['EVC', 'MT', 'LOC', 'EBA', 'pSTS', 'aSTS']
 ROI_TITLES = ['EVC', 'MT', 'LOC', 'EBA', 'pSTS-SI', 'aSTS-SI']
 LABELS = {'beta': 'Ridge weight', 'pattern': 'Activation pattern ($r$)'}
+CBAR_LABELS = {'beta': 'Weight', 'pattern': 'Activation ($r$)'}  # one per row's colour bar
 FONT = {'title': 13, 'row': 13, 'tick': 10, 'suptitle': 15, 'note': 11}
 CAPTION = ('Framed: EEG decoding of that ROI significant at more than half '
            'of the time points in the window (cluster-corrected, one-tailed p < .05)')
@@ -67,7 +68,7 @@ def significant_bins(decoding, edges, alpha=0.05):
 
 
 def plot_grid(out_file, binned, quantity, rois, titles, channels, info, sphere, edges, sig=None,
-              caption=CAPTION):
+              caption=None):
     n_rows, n_cols = len(rois), len(edges) - 1
     fig, axes = plt.subplots(n_rows, n_cols, figsize=(1.55 * n_cols + 2.6, 1.6 * n_rows + 1.0),
                              dpi=300, squeeze=False)
@@ -95,9 +96,9 @@ def plot_grid(out_file, binned, quantity, rois, titles, channels, info, sphere, 
                         ha='right', va='center', fontsize=FONT['row'])
         cbar = fig.colorbar(im, ax=axes[i, :].tolist(), fraction=0.02, pad=0.015)
         cbar.ax.tick_params(labelsize=FONT['tick'])
-    fig.suptitle(f'{LABELS[quantity]}, mean over participants (time windows in ms)',
-                 fontsize=FONT['suptitle'], y=1 - 0.15 / fig.get_figheight(), va='top')
-    if sig is not None:
+        cbar.set_label(CBAR_LABELS[quantity], fontsize=FONT['tick'])
+    # No title or note on the figure: the manuscript caption explains it
+    if caption:
         fig.text(0.5, 0.2 / fig.get_figheight(), caption, ha='center', va='top', fontsize=FONT['note'])
     fig.savefig(out_file, bbox_inches='tight')
     fig.savefig(Path(out_file).with_suffix('.png'), bbox_inches='tight', dpi=150)
