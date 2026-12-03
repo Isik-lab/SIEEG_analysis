@@ -5,8 +5,8 @@ from src import loading, regression, tools, stats
 import torch
 from pathlib import Path
 import numpy as np
-from src.stats import compute_score, perm_gpu, bootstrap_gpu
-from src.regression import ridge, feature_scaler, ols
+from src.stats import compute_score, resample_indices
+from src.regression import ridge, feature_scaler
 import json
 from tqdm import tqdm
 from sklearn.model_selection import KFold
@@ -37,17 +37,18 @@ def are_all_elements_present(list1, list2):
 class Back2Back:
     def __init__(self, args):
         self.process = 'Back2Back'
-        self.y_names = json.loads(args.y_names)
         self.feature = json.loads(args.feature)
         self.roi_mean = args.roi_mean
         self.alpha_start = args.alpha_start
         self.alpha_stop = args.alpha_stop
-        self.scoring = args.scoring
+        self.n_alphas = args.n_alphas
         self.n_perm = args.n_perm
-        self.device = 'cuda' if torch.cuda.is_available() else 'cpu'
+        # CPU only: deepjuice otherwise runs on any visible GPU (BUGFIXES bug 8)
+        self.device = 'cpu'
         self.out_dir = args.out_dir
         self.eeg_file = args.eeg_file
-        self.out_name = f'{self.out_dir}/{self.eeg_file.split('/')[-1].split('.parquet')[0]}_feature-{'-'.join(self.feature)}.parquet'
+        eeg_name = Path(self.eeg_file).name.split('.parquet')[0]
+        self.out_name = f"{self.out_dir}/{eeg_name}_feature-{'-'.join(self.feature)}.parquet"
         print(vars(self)) 
         self.fmri_dir = args.fmri_dir
         self.motion_energy = args.motion_energy
@@ -98,16 +99,15 @@ class Back2Back:
         dist_df[['fmri_subj_id', 'roi_name', 'time']] = results.reset_index()[['fmri_subj_id', 'roi_name', 'time']]
         return dist_df.set_index(['fmri_subj_id', 'roi_name', 'time'])
 
-    def reorganize_results(self, scores, cv_scores, scores_null, scores_var, fmri_meta, time_map):
+    def reorganize_results(self, scores, cv_scores, scores_null, fmri_meta, time_map):
         results = self.reorganize_scores(scores, fmri_meta,
-                                         time_map, 'score')
+                                         time_map, 'value')
         cv_results = self.reorganize_scores(cv_scores, fmri_meta,
                                             time_map, 'cv_score')
         results = results.join(cv_results)
 
         null_df = self.reorganize_dist(scores_null, 'null', results)
-        var_df = self.reorganize_dist(scores_var, 'var', results)
-        return results.join(null_df).join(var_df).reset_index()
+        return results.join(null_df).reset_index()
     
     def b2b_regression(self, train, test):
         #Define y
@@ -124,45 +124,54 @@ class Back2Back:
             print(f'{feature} PCs: {train[feature].size()[1]}')
         X2_train, X2_test, _ = dict_to_tensor(train, test, self.feature)
 
-        reg1_scores, reg2_scores = {}, {}
-        reg2_scores_null, reg2_scores_var = [], []
+        # Refit permutation null for stage 2 (as in fmri_regression.py): the training
+        # rows of the stage-2 target (the EEG-predicted fMRI of the training videos) are
+        # shuffled relative to the feature and stage 2 is refit, alpha included. The
+        # same shuffles are used for every participant and time point. Each shuffle is
+        # fit as extra target columns: alpha is chosen per target with no other
+        # coupling, so this equals refitting each shuffle on its own.
+        n_train, n_target = train['fmri'].shape
+        perm_inds = [torch.from_numpy(p) for p in
+                     resample_indices(n_train, n_perm=self.n_perm, kind='perm')]
+        y_eval = y_test.repeat(1, 1 + self.n_perm)
+
+        reg1_scores, reg2_scores, reg2_scores_null = {}, {}, []
         outer_iterator = tqdm(train['eeg'].keys(), total=len(train['eeg']),
                               desc='Back to back regression', leave=True)
         for time_ind in outer_iterator:
-            # First predict the variance in the fMRI by the EEG and predict the result
+            # Stage 1: predict the training fMRI from the EEG (5-fold CV over training videos)
             X1 = train['eeg'][time_ind]
             yhat_train, scores_cv = [], []
             for train_index, test_index in KFold(n_splits=5).split(X1):
                 X1_train, X1_test = feature_scaler(X1[train_index], X1[test_index])
                 y_train_cv, y_test_cv = feature_scaler(train['fmri'][train_index], train['fmri'][test_index])
-                yhat_cv = ridge(X1_train, y_train_cv, X1_test,  
-                                 alpha_start=self.alpha_start,
-                                 alpha_stop=self.alpha_stop,
-                                 device=self.device,
-                                 rotate_x=True)['yhat']
+                # No PCA rotation: with all components kept it is an orthogonal rotation,
+                # which leaves ridge unchanged
+                yhat_cv = ridge(X1_train, y_train_cv, X1_test,
+                                alpha_start=self.alpha_start, alpha_stop=self.alpha_stop,
+                                n_alphas=self.n_alphas, device=self.device,
+                                rotate_x=False)['yhat']
                 scores_cv.append(compute_score(y_test_cv, yhat_cv))
                 yhat_train.append(yhat_cv)
             yhat_train = torch.cat(yhat_train)
+            # Center: the out-of-fold predictions have a nonzero mean and the ridge has
+            # no intercept (changes only the leave-one-out alpha choice, not Pearson r)
+            yhat_train = yhat_train - yhat_train.mean(dim=0, keepdim=True)
             reg1_scores[time_ind] = torch.nanmean(torch.stack(scores_cv), dim=0)
 
-            # Next predict yhat by the features
-            if X2_train.size()[-1] > 1:
-                yhat = ridge(X2_train, yhat_train, X2_test,
-                            alpha_start=self.alpha_start,
-                            alpha_stop=self.alpha_stop,
-                            device=self.device,
-                            rotate_x=False)['yhat']
-            else:
-                yhat = ols(X2_train, yhat_train, X2_test,
-                           rotate_x=False)['yhat']
+            # Stage 2: predict the EEG-predicted fMRI from the feature (ridge for every
+            # feature; the old OLS branch for single ratings gave the same Pearson r)
+            y2 = torch.cat([yhat_train] + [yhat_train[p] for p in perm_inds], dim=1)
+            yhat = ridge(X2_train, y2, X2_test,
+                         alpha_start=self.alpha_start, alpha_stop=self.alpha_stop,
+                         n_alphas=self.n_alphas, device=self.device,
+                         rotate_x=False)['yhat']
 
-            # Evaluate against y and compute stats
-            reg2_scores[time_ind] = compute_score(y_test, yhat)
-            reg2_scores_null.append(torch.unsqueeze(perm_gpu(y_test, yhat, n_perm=self.n_perm), 2))
-            reg2_scores_var.append(torch.unsqueeze(bootstrap_gpu(y_test, yhat, n_perm=self.n_perm), 2))
-        return reg1_scores, reg2_scores, \
-               torch.cat(reg2_scores_null, 2).cpu().detach().numpy(), \
-               torch.cat(reg2_scores_var, 2).cpu().detach().numpy()
+            # Evaluate against the real test fMRI
+            score = compute_score(y_eval, yhat)
+            reg2_scores[time_ind] = score[:n_target]
+            reg2_scores_null.append(score[n_target:].reshape(self.n_perm, n_target).cpu().numpy())
+        return reg1_scores, reg2_scores, np.stack(reg2_scores_null, axis=2)  # (n_perm, n_target, n_time)
 
     def save_results(self, results):
         results.to_parquet(self.out_name, index=False)
@@ -173,9 +182,8 @@ class Back2Back:
     def run(self):
         behavior, other_data, fmri_meta, time_map = self.load_and_validate()
         train, test = self.split(behavior, other_data)
-        cv_scores, scores, scores_null, scores_var = self.b2b_regression(train, test)
-        results = self.reorganize_results(scores, cv_scores, 
-                                          scores_null, scores_var,
+        cv_scores, scores, scores_null = self.b2b_regression(train, test)
+        results = self.reorganize_results(scores, cv_scores, scores_null,
                                           fmri_meta, time_map)
         print(results.head())
         self.mk_out_dir()
@@ -195,20 +203,18 @@ def main():
                         default='/home/emcmaho7/scratch4-lisik3/emcmaho7/SIEEG_analysis/data/interim/AlexNetActivations/alexnet_conv2.npy')
     parser.add_argument('--motion_energy', '-m', type=str, help='Motion energy activation file',
                         default='/home/emcmaho7/scratch4-lisik3/emcmaho7/SIEEG_analysis/data/interim/MotionEnergyActivations/motion_energy.npy')
-    parser.add_argument('--y_names', '-y', type=str, default='["fmri"]',
-                        help='a list of data names to be used as regression target')
     parser.add_argument('--feature', '-x', type=str, default='["alexnet"]',
                         help='a list of data names for fitting the second regression')
     parser.add_argument('--roi_mean', action=argparse.BooleanOptionalAction, default=True,
                         help='predict the roi mean response instead of voxelwise responses')
-    parser.add_argument('--alpha_start', type=int, default=-5,
+    parser.add_argument('--alpha_start', type=int, default=-1,
                         help='starting value in log space for the ridge alpha penalty')
-    parser.add_argument('--alpha_stop', type=int, default=30,
+    parser.add_argument('--alpha_stop', type=int, default=7,
                         help='stopping value in log space for the ridge alpha penalty')
-    parser.add_argument('--scoring', type=str, default='pearsonr',
-                        help='scoring function. see DeepJuice TorchRidgeGV for options')
-    parser.add_argument('--n_perm', type=int, default=5000,
-                        help='the number of permutations for stats')
+    parser.add_argument('--n_alphas', type=int, default=33,
+                        help='number of log-spaced alphas')
+    parser.add_argument('--n_perm', type=int, default=1000,
+                        help='number of refit permutations of stage 2; only their mean, the chance level, is used')
     args = parser.parse_args()
     Back2Back(args).run()
 

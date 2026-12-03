@@ -5,7 +5,8 @@ import seaborn as sns
 import matplotlib.pyplot as plt
 from glob import glob
 from tqdm import tqdm 
-from src.stats import calculate_p, cluster_correction
+from plot_roi_decoding import load_roi_arrays, load_timecourse, load_latency, SMOOTH_WINDOW
+from src.temporal import smooth
 from scipy import ndimage
 from pathlib import Path
 import os
@@ -43,7 +44,6 @@ class PlotBack2Back:
         self.reduced_features_legends = ['AlexNet conv2','agent distance', 'communication']
         self.reduced_colors = ['#fed395','#c83e73', '#59157e']
         
-        self.smooth_kernel = np.ones(10)/10
         self.stats_pos_start = {'EVC': -.275, 'LOC': -.08, 'aSTS': -.08}
 
     def load_and_process_data(self):
@@ -52,15 +52,15 @@ class PlotBack2Back:
             df_timecourse = []
             df_latency = []
             for feature in tqdm(self.features, desc='Feature group summary', leave=True):
-                df = self._load_feature_data(feature)
+                arrays = self._load_feature_arrays(feature)
 
                 # Time course
-                df_timecourse_feature = self._calculate_timecourse(df)
+                df_timecourse_feature = self._calculate_timecourse(arrays)
                 df_timecourse_feature['feature'] = feature
                 df_timecourse.append(df_timecourse_feature)
 
                 # Latency
-                df_latency_feature = self._calculate_latency(df)
+                df_latency_feature = self._calculate_latency(arrays)
                 df_latency_feature['feature'] = feature
                 df_latency.append(df_latency_feature)
                 
@@ -80,78 +80,25 @@ class PlotBack2Back:
 
         return df_timecourse, df_latency
 
-    def _load_feature_data(self, feature):
-        """Load data for a specific feature"""
-        df = []
-        files = glob(f'{self.input_dir}/*{feature}*.parquet')
-        for i_file, file in enumerate(files):
-            subj_df = pd.read_parquet(file)
-            subj_df['eeg_subj_id'] = i_file
-            subj_df = subj_df.loc[subj_df.roi_name.isin(self.rois)].reset_index()
-            df.append(subj_df)
-        return pd.concat(df, ignore_index=True)
-    
-    def _calculate_latency(self, df):
-        df_lat = df.copy()
-        df_lat['time_window'] = bin_time_windows_cut(df_lat, window_size=50, end_time=500)
-        # Remove time windows before stimulus and after 300 ms
-        df_lat = df_lat.loc[(df_lat.time_window >= 0) & (df_lat.time_window < 350)].reset_index()
-        df_lat['time_window'] = df_lat.time_window.astype('int32')
+    def _load_feature_arrays(self, feature):
+        """Each EEG participant's score and refit-null mean (chance), averaged over the
+        fMRI participants, for the plotted ROIs (plot_roi_decoding.load_roi_arrays)."""
+        files = glob(f'{self.input_dir}/sub-*_feature-{feature}.parquet')
+        values, null_means, rois, times = load_roi_arrays(files)
+        idx = [list(rois).index(r) for r in self.rois]
+        return values[:, idx], null_means[:, idx], np.array(self.rois), times
 
-        #Average across EEG subjects
-        df_lat = df_lat.groupby(['time_window', 'fmri_subj_id', 'roi_name']).mean(numeric_only=True).reset_index()
-        df_lat = df_lat.groupby(['time_window', 'roi_name']).mean(numeric_only=True).reset_index()
-        df_lat = df_lat.dropna().drop(columns=['time']).rename(columns={'value': 'score'})
-        df_lat.reset_index(drop=True, inplace=True)
+    def _calculate_timecourse(self, arrays):
+        """Group statistics as for ROI decoding: mean r over EEG participants (not
+        chance-corrected), 95% bootstrap CI over participants, one-tailed sign-flip
+        test of r minus each participant's chance, cluster-corrected over time within
+        each feature x ROI."""
+        return load_timecourse(*arrays)
 
-        ### Group stats###
-        # Variance
-        var_cols = [col for col in df_lat.columns if 'var_perm_' in col]
-        scores_var = df_lat[var_cols].to_numpy()
-        df_lat['low_ci'], df_lat['high_ci'] = np.percentile(scores_var, [2.5, 97.5], axis=1)
-        df_lat.drop(columns=var_cols, inplace=True)
+    def _calculate_latency(self, arrays):
+        """The same statistics on 50 ms windows (0-300 ms starts), uncorrected."""
+        return load_latency(*arrays)
 
-        # P-values
-        null_cols = [col for col in df_lat.columns if 'null_perm_' in col]
-        stats_df = []
-        for _, roi_df in df_lat.groupby('roi_name'):
-            scores_null = roi_df[null_cols].to_numpy().T
-            scores = roi_df['score'].to_numpy().T
-            roi_df['p'] = calculate_p(scores_null, scores, 5000, 'greater')
-            roi_df.drop(columns=null_cols, inplace=True)
-            stats_df.append(roi_df)
-        return pd.concat(stats_df, ignore_index=True).reset_index(drop=True)
-
-    def _calculate_timecourse(self, df):
-        """Calculate statistics for the dataset"""
-        # Average across EEG and fMRI subjects
-        mean_df = df.groupby(['time', 'fmri_subj_id', 'roi_name']).mean(numeric_only=True).reset_index()
-        mean_df = df.groupby(['time', 'roi_name']).mean(numeric_only=True).reset_index()
-        mean_df.sort_values(by=['roi_name', 'time'], inplace=True)
-        
-        # Calculate variance
-        var_cols = [col for col in mean_df.columns if 'var_perm_' in col]
-        scores_var = mean_df[var_cols].to_numpy()
-        mean_df['low_ci'], mean_df['high_ci'] = np.percentile(scores_var, [2.5, 97.5], axis=1)
-        mean_df.drop(columns=var_cols, inplace=True)
-        
-        # Calculate p-values
-        null_cols = [col for col in mean_df.columns if 'null_perm_' in col]
-        stats_df = []
-        for roi_name, roi_df in mean_df.groupby('roi_name'):
-            stats_df.append(self._process_roi_stats(roi_df, null_cols, roi_name))
-            
-        return pd.concat(stats_df, ignore_index=True).reset_index(drop=True)
-
-    def _process_roi_stats(self, roi_df, null_cols, roi_name):
-        """Process statistics for a specific ROI"""
-        scores_null = roi_df[null_cols].to_numpy().T
-        scores = roi_df['score'].to_numpy().T
-        ps = calculate_p(scores_null, scores, 5000, 'greater')
-        roi_df['p'] = cluster_correction(scores.T, ps.T, scores_null.T)
-        roi_df.drop(columns=null_cols, inplace=True)
-        return roi_df
-    
     def _prepare_full_stats(self, df):
         """Prepare full statistics dataframe"""
         stats_df = df.loc[df['feature'].isin(self.features)].reset_index(drop=True)
@@ -176,10 +123,9 @@ class PlotBack2Back:
 
     def _smooth_data(self, df):
         """Smooth data using the kernel"""
-        smoothed_data = {}
-        for key in ['score', 'high_ci', 'low_ci']:
-            smoothed_data[key] = np.convolve(df[key], self.smooth_kernel, mode='same')
-        return smoothed_data
+        # centered moving average for display only (statistics are on unsmoothed data)
+        return {key: smooth(df[key].to_numpy(), window_size=SMOOTH_WINDOW)
+                for key in ['score', 'high_ci', 'low_ci']}
 
     ######### PLOT THE SUPPLEMENTAL LATENCY ##################
     def plot_full_latency(self, stats_df, xmin=0, xmax=300,
@@ -233,7 +179,8 @@ class PlotBack2Back:
 
         plt.subplots_adjust(top=0.94)
         plt.tight_layout(rect=[0, 0, 1, 0.94])      
-        plt.savefig(f'{self.output_dir}/supplemental_joint_latency.pdf')
+        for ext in ['pdf', 'png']:
+            plt.savefig(f'{self.output_dir}/supplemental_joint_latency.{ext}', dpi=200)
 
     def _plot_feature_latency(self, roi_df, ax, jitter_start=18,
                               jitter_size=4, linewidth=1,
@@ -268,7 +215,8 @@ class PlotBack2Back:
             self._plot_features(roi_df, axes, ymin, ymax)
             fig.suptitle(roi)
             plt.tight_layout()
-            plt.savefig(f'{self.output_dir}/supplemental_{roi}_timecourse.pdf')
+            for ext in ['pdf', 'png']:
+                plt.savefig(f'{self.output_dir}/supplemental_{roi}_timecourse.{ext}', dpi=200)
 
     def _plot_features(self, roi_df, axes, ymin, ymax):
         """Plot features for a specific ROI"""
@@ -377,7 +325,8 @@ class PlotBack2Back:
         # fig.text(0.7, .66, 'E', ha='center', fontsize=12)
         fig.text(0.01, .37, 'C', ha='center', fontsize=12)
         # fig.text(0.7, .37, 'F', ha='center', fontsize=12)
-        plt.savefig(f'{self.output_dir}/joint_timecourse.pdf')
+        for ext in ['pdf', 'png']:
+            plt.savefig(f'{self.output_dir}/joint_timecourse.{ext}', dpi=200)
 
     ###################
     def _plot_reduced_timecourse(self, ax, title, roi_name, cur_df):
@@ -472,24 +421,24 @@ class PlotBack2Back:
         df_latency_reduced = self._prepare_reduced_stats(df_latency)
         self.plot_reduced_results(df_timecourse_reduced, df_latency_reduced)
 
-        shutil.copyfile(f'{self.output_dir}/joint_timecourse.pdf',
-                        f'{self.final_plot}/Figure4.pdf')
-        for file in glob(f'{self.output_dir}/supplemental*.pdf'):
-            file_stem = Path(file).name
-            shutil.copyfile(file,
-                            f'{self.final_plot}/{file_stem}')
+        if self.final_plot and Path(self.final_plot).resolve() != Path(self.output_dir).resolve():
+            Path(self.final_plot).mkdir(exist_ok=True, parents=True)
+            shutil.copyfile(f'{self.output_dir}/joint_timecourse.pdf',
+                            f'{self.final_plot}/Figure4.pdf')
+            for file in glob(f'{self.output_dir}/supplemental*.pdf'):
+                shutil.copyfile(file, f'{self.final_plot}/{Path(file).name}')
 
 
 def main():
     parser = argparse.ArgumentParser(description='Plot the Back2Back regression results')
-    parser.add_argument('--input_dir', type=str, help='Input file prefix',
-                        default='/home/emcmaho7/scratch4-lisik3/emcmaho7/SIEEG_analysis/data/interim/Back2Back')
-    parser.add_argument('--output_dir', type=str, help='Output file prefix', 
-                        default='/home/emcmaho7/scratch4-lisik3/emcmaho7/SIEEG_analysis/data/interim/PlotBack2Back')
+    parser.add_argument('--input_dir', '-i', type=str, help='Input file prefix',
+                        default='data/interim/Back2BackTS')
+    parser.add_argument('--output_dir', '-o', type=str, help='Output file prefix', 
+                        default='data/interim/PlotBack2BackTS')
     parser.add_argument('--overwrite', action=argparse.BooleanOptionalAction, default=False,
                         help='whether to redo the summary statistics')
-    parser.add_argument('--final_plot', '-p', type=str,
-                        default='/home/emcmaho7/scratch4-lisik3/emcmaho7/SIEEG_analysis/reports/figures/FinalFigures')
+    parser.add_argument('--final_plot', '-p', type=str, default=None,
+                        help='optional folder to copy Figure4.pdf and the supplemental PDFs to')
     args = parser.parse_args()
     PlotBack2Back(args).run()
 
