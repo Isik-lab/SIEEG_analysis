@@ -13,6 +13,8 @@ Per pair of ROIs (A, B), paired: the same participants in every bootstrap sample
   p_fdr     Benjamini-Hochberg over all pairs
 
     python scripts/plot_latency.py
+    python scripts/plot_latency.py --analysis b2b --no-pairs --in_dir ... --out_dir ...
+(--analysis b2b: labels are "feature|ROI" cells; --no-pairs skips the comparisons.)
 """
 import argparse
 from glob import glob
@@ -27,10 +29,10 @@ from statsmodels.stats.multitest import multipletests
 TITLES = {'EVC': 'EVC', 'MT': 'MT', 'LOC': 'LOC', 'EBA': 'EBA', 'pSTS': 'pSTS-SI', 'aSTS': 'aSTS-SI'}
 
 
-def load_boot(in_dir):
-    files = sorted(glob(f'{in_dir}/roi_boot-*.npz'))
+def load_boot(in_dir, analysis='roi'):
+    files = sorted(glob(f'{in_dir}/{analysis}_boot-*.npz'))
     if not files:
-        raise FileNotFoundError(f'no roi_boot-*.npz in {in_dir}')
+        raise FileNotFoundError(f'no {analysis}_boot-*.npz in {in_dir}')
     data = [np.load(f) for f in files]
     labels = list(data[0]['labels'])
     boots = np.concatenate([d['boots'] for d in data])
@@ -70,11 +72,12 @@ def compare(labels, full, boot):
 
 
 def plot(out_file, summary):
-    fig, ax = plt.subplots(figsize=(3.5, 2.6))
+    fig, ax = plt.subplots(figsize=(3.5, max(2.6, 0.15 * len(summary) + 0.8)))
     y = np.arange(len(summary))[::-1]
     ax.hlines(y, summary['low_ci'], summary['high_ci'], color='black', lw=2)
     ax.scatter(summary['onset'], y, color='black', s=20, zorder=3)
-    ax.set_yticks(y, [TITLES.get(r, r) for r in summary['roi_name']])
+    ax.set_yticks(y, [TITLES.get(r, r) for r in summary['roi_name']],
+                  fontsize=None if len(summary) <= 12 else 6)
     ax.axvline(0, color='grey', ls='--', lw=1, zorder=0)
     ax.set_xlabel('Onset latency (ms)')
     ax.spines[['top', 'right']].set_visible(False)
@@ -87,16 +90,22 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     parser.add_argument('--in_dir', default='data/interim/LatencyBootstrapTS')
     parser.add_argument('--out_dir', default='data/interim/PlotLatencyTS')
+    parser.add_argument('--analysis', choices=['roi', 'b2b'], default='roi')
+    parser.add_argument('--pairs', action=argparse.BooleanOptionalAction, default=True,
+                        help='also the paired onset differences of every pair of labels')
     args = parser.parse_args()
     Path(args.out_dir).mkdir(parents=True, exist_ok=True)
-    labels, full, boot = load_boot(args.in_dir)
-    summary, pairs = summarize(labels, full, boot), compare(labels, full, boot)
-    summary.to_csv(f'{args.out_dir}/roi_onset_summary.csv', index=False)
-    pairs.to_csv(f'{args.out_dir}/roi_onset_pairs.csv', index=False)
-    plot(f'{args.out_dir}/roi_onsets', summary)
+    a = args.analysis
+    labels, full, boot = load_boot(args.in_dir, a)
+    summary = summarize(labels, full, boot)
+    summary.to_csv(f'{args.out_dir}/{a}_onset_summary.csv', index=False)
+    plot(f'{args.out_dir}/{a}_onsets', summary)
     print(f'{len(boot)} bootstrap samples')
     print(summary.to_string(index=False))
-    print(pairs.round(4).to_string(index=False))
+    if args.pairs:
+        pairs = compare(labels, full, boot)
+        pairs.to_csv(f'{args.out_dir}/{a}_onset_pairs.csv', index=False)
+        print(pairs.round(4).to_string(index=False))
 
 
 if __name__ == '__main__':

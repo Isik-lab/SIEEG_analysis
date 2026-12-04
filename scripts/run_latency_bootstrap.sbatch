@@ -15,7 +15,11 @@ cd /orcd/data/ngk/001/users/emaliem/SIEEG_analysis_touchstone
 export PYTHONPATH=.:scripts
 export CUDA_VISIBLE_DEVICES=
 PY=/orcd/data/ngk/001/users/emaliem/miniconda3/envs/eeg/bin/python
-CHUNK=50
+CHUNK=${CHUNK:-50}
 START=$((SLURM_ARRAY_TASK_ID * CHUNK)); STOP=$((START + CHUNK))
 [ "$SLURM_ARRAY_TASK_ID" -eq 0 ] && START=-1
-$PY scripts/latency_bootstrap.py --boot_start $START --boot_stop $STOP
+ANALYSIS=${ANALYSIS:-roi}   # b2b: ANALYSIS=b2b REG_DIR=data/interim/Back2BackTS_R2 OUT_DIR=data/interim/LatencyBootstrapB2BTS_R2 CHUNK=25 --array=0-39
+REG_DIR=${REG_DIR:-data/interim/fMRIRegressionTS}
+OUT_DIR=${OUT_DIR:-data/interim/LatencyBootstrapTS}
+$PY scripts/latency_bootstrap.py --analysis $ANALYSIS --reg_dir $REG_DIR --out_dir $OUT_DIR \
+    --boot_start $START --boot_stop $STOP

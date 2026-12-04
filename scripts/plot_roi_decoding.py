@@ -17,6 +17,9 @@ SMOOTH_WINDOW = 11
 # group statistics: sign-flip draws and bootstrap resamples over EEG participants
 N_FLIP = 10000
 N_BOOT = 10000
+# y label per score (--metric). With r2, y ranges and offsets come from the data range;
+# with r the published layout (fixed for the r scale) is kept.
+YLABELS = {'r': 'Prediction ($r$)', 'r2': 'Prediction ($R^2$)'}
 
 
 def load_roi_arrays(files):
@@ -48,9 +51,9 @@ def load_roi_arrays(files):
 
 def load_timecourse(values, null_means, rois, times):
     """Group statistics for each ROI (src.stats.group_signflip_stats): score = mean
-    over EEG participants of r (not chance-corrected); 95% bootstrap CI over EEG
+    over EEG participants of the score (r or R^2, not chance-corrected); 95% bootstrap CI over EEG
     participants (N_BOOT resamples); one-tailed sign-flip test over EEG
-    participants (N_FLIP random flips) of r minus each participant's
+    participants (N_FLIP random flips) of the score minus each participant's
     permutation-null mean, cluster-corrected over time."""
     out = []
     for i, roi in enumerate(rois):
@@ -178,10 +181,17 @@ def plot_simple(out_file, df_time, df_latency, colors, title_names):
     plt.savefig(out_file)
     plt.savefig(Path(out_file).with_suffix('.png'), dpi=200)  # for viewing / the report
 
-def plot_full_timecourse(out_file, stats_df, colors, title_names):
+def plot_full_timecourse(out_file, stats_df, colors, title_names, metric='r'):
     _, axes = plt.subplots(3, 2, figsize=(7.5, 5.25), sharex=True, sharey=True)
     axes = axes.flatten()
-    ymin, ymax = -0.15, 0.6
+    if metric == 'r':
+        ymin, ymax = -0.15, 0.6
+    else:
+        lo = min(np.nanmin(smooth(g['low_ci'].to_numpy(), window_size=SMOOTH_WINDOW))
+                 for _, g in stats_df.groupby('roi_name', observed=True))
+        hi = max(np.nanmax(smooth(g['high_ci'].to_numpy(), window_size=SMOOTH_WINDOW))
+                 for _, g in stats_df.groupby('roi_name', observed=True))
+        ymin, ymax = lo - 0.12 * (hi - lo), hi + 0.05 * (hi - lo)
 
     order_counter = 0
     custom_lines = []
@@ -228,7 +238,7 @@ def plot_full_timecourse(out_file, stats_df, colors, title_names):
         ax.spines[['right', 'top']].set_visible(False)
         ax.set_ylim([ymin, ymax])
         if iroi % 2 == 0:
-            ax.set_ylabel('Prediction ($r$)')
+            ax.set_ylabel(YLABELS[metric])
 
         if iroi >= 4:
             ax.set_xlabel('Time (ms)')
@@ -237,7 +247,7 @@ def plot_full_timecourse(out_file, stats_df, colors, title_names):
     plt.savefig(out_file)
     plt.savefig(Path(out_file).with_suffix('.png'), dpi=200)  # for viewing / the report
 
-def plot_full_latency(out_file, stats_df, colors, title_names):
+def plot_full_latency(out_file, stats_df, colors, title_names, metric='r'):
     _, ax = plt.subplots(figsize=(7.5, 3))
     plt.subplots_adjust(right=0.85)
     order_counter = -1
@@ -253,7 +263,8 @@ def plot_full_latency(out_file, stats_df, colors, title_names):
         ax.scatter(roi_df['time_window']+jitter, roi_df['score'], s=20,
                     color=color, zorder=order_counter, label=label)
         
-        sigs = roi_df['high_ci'][roi_df['p'] < 0.05] + 0.02
+        offset = 0.02 if metric == 'r' else 0.03 * (stats_df['high_ci'].max() - stats_df['low_ci'].min())
+        sigs = roi_df['high_ci'][roi_df['p'] < 0.05] + offset
         sigs_time = roi_df['time_window'][roi_df['p'] < 0.05] + (jitter-1.75)
         for sig, sig_time in zip(sigs, sigs_time):
             ax.text(sig_time, sig, '*', fontsize='x-small')
@@ -262,7 +273,7 @@ def plot_full_latency(out_file, stats_df, colors, title_names):
     ax.legend(bbox_to_anchor=(1.05, .75), loc='upper left')
     ymin, ymax = ax.get_ylim()
     ax.set_xlim([xmin, xmax])
-    ax.set_ylabel('Prediction ($r$)')
+    ax.set_ylabel(YLABELS[metric])
     ax.set_xlabel('Time window (ms)')
     ax.set_xticks([0, 50, 100, 150, 200, 250, 300])
     ax.set_xticklabels(['0-50', '50-100', '100-150', '150-200', '200-250', '250-300', '300-350'])
@@ -292,6 +303,7 @@ class PlotROIDecoding:
         self.simplified_plotting = args.simplified_plotting
         self.overwrite = args.overwrite 
         self.final_plot = args.final_plot
+        self.metric = args.metric
         print(vars(self))
 
     def run(self):
@@ -335,9 +347,9 @@ class PlotROIDecoding:
             plot_simple(f'{self.out_dir}/{out_plot}', df_time, df_latency, colors, title_names)
         else: 
             plot_full_timecourse(f'{self.out_dir}/{out_plot}_timecourse.pdf',
-                                  df_time, colors, title_names)
+                                  df_time, colors, title_names, metric=self.metric)
             plot_full_latency(f'{self.out_dir}/{out_plot}_latency.pdf', df_latency,
-                              colors, title_names)
+                              colors, title_names, metric=self.metric)
             if Path(self.final_plot).resolve() != Path(self.out_dir).resolve():
                 for kind in ['timecourse', 'latency']:
                     shutil.copyfile(f'{self.out_dir}/{out_plot}_{kind}.pdf',
@@ -354,6 +366,8 @@ def main():
                         default='reports/figures/FinalFigures')
     parser.add_argument('--out_dir', '-o', type=str, help='directory for outputs',
                         default='data/interim/PlotROIDecoding')
+    parser.add_argument('--metric', type=str, default='r', choices=['r', 'r2'],
+                        help='score in the input files: r (Pearson) or r2 (R^2); sets the y label and layout')
     parser.add_argument('--out_csv', type=str, help='output csv',
                         default='roi_decoding_timecourse.csv')
     parser.add_argument('--regression_dir', '-r', type=str, help='directory for input',

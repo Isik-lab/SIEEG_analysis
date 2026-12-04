@@ -18,8 +18,10 @@ export CUDA_VISIBLE_DEVICES=  # CPU only: the same numerics on every node
 PY=/orcd/data/ngk/001/users/emaliem/miniconda3/envs/eeg/bin/python
 S=$(printf "%02d" $SLURM_ARRAY_TASK_ID)
 : "${FEATURE:?set FEATURE}"
+SCORING=${SCORING:-pearsonr}       # R^2: SCORING=r2_score OUT=data/interim/Back2BackTS_R2
+OUT=${OUT:-data/interim/Back2BackTS}
 $PY scripts/back_to_back.py -e data/interim/eegPreprocessing/all_trials/sub-$S.parquet \
-    -f data/interim/ReorganizefMRI -o data/interim/Back2BackTS \
+    -f data/interim/ReorganizefMRI -o $OUT \
     -a data/interim/AlexNetActivations/alexnet_conv2.npy \
     -m data/interim/MotionEnergyActivations/motion_energy.npy \
-    -x "[\"$FEATURE\"]" --n_perm 1000
+    -x "[\"$FEATURE\"]" --n_perm 1000 --scoring $SCORING

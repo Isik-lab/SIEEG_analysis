@@ -22,6 +22,10 @@ class PlotBack2Back:
         self.overwrite = args.overwrite
         Path(self.output_dir).mkdir(exist_ok=True, parents=True)
         self.final_plot = args.final_plot   
+        # r: the published layout (fixed y ranges and bar positions on the r scale).
+        # r2: y ranges, significance-bar positions and star offsets from the data range.
+        self.metric = args.metric
+        self.ylabel = {'r': 'Prediction ($r$)', 'r2': 'Prediction ($R^2$)'}[self.metric]
         
         # Constants
         self.rois = ['EVC', 'MT', 'LOC', 'EBA', 'pSTS', 'aSTS']
@@ -127,6 +131,15 @@ class PlotBack2Back:
         return {key: smooth(df[key].to_numpy(), window_size=SMOOTH_WINDOW)
                 for key in ['score', 'high_ci', 'low_ci']}
 
+    def _data_range(self, df):
+        """Smoothed CI range of all curves in df (used for the r2 layout)."""
+        lo, hi = [], []
+        for _, g in df.groupby('feature', observed=True):
+            sm = self._smooth_data(g)
+            lo.append(np.nanmin(sm['low_ci'])); hi.append(np.nanmax(sm['high_ci']))
+        lo, hi = min(lo), max(hi)
+        return lo, hi, hi - lo
+
     ######### PLOT THE SUPPLEMENTAL LATENCY ##################
     def plot_full_latency(self, stats_df, xmin=0, xmax=300,
                           jitter_start=18, x_padding=10, jitter=4,
@@ -144,7 +157,7 @@ class PlotBack2Back:
                                        linewidth=linewidth,
                                        scatter_size=scatter_size)
             ymin, ymax = ax.get_ylim()
-            ax.set_ylim([ymin, ymax+0.3])
+            ax.set_ylim([ymin, ymax + (0.3 if self.metric == 'r' else 0.3 * (ymax - ymin))])
             ax.vlines(x=list(np.arange(xmin+25, xmax, step=50)), 
                       ymin=ymin, ymax=ymax,
                       color='gray', linewidth=.7, alpha=0.5)
@@ -157,7 +170,7 @@ class PlotBack2Back:
                       color='grey', zorder=0, linewidth=1)
             ax.set_ylim([ymin, ymax])
             if iroi % 2 == 0: 
-                ax.set_ylabel('Prediction ($r$)')
+                ax.set_ylabel(self.ylabel)
 
             if iroi == 0:
                 handles, labels = ax.get_legend_handles_labels()
@@ -197,7 +210,8 @@ class PlotBack2Back:
             ax.scatter(feature_df['time_window']+jitter, feature_df['score'],
                        s=scatter_size, color=color, label=feature)
             
-            sigs = feature_df['high_ci'][feature_df['p'] < 0.05] + 0.015
+            offset = 0.015 if self.metric == 'r' else 0.03 * (roi_df['high_ci'].max() - roi_df['low_ci'].min())
+            sigs = feature_df['high_ci'][feature_df['p'] < 0.05] + offset
             sigs_time = feature_df['time_window'][feature_df['p'] < 0.05] + (jitter-1.75)
             for sig, sig_time in zip(sigs, sigs_time):
                 ax.text(sig_time, sig, '*', fontsize='x-small')
@@ -206,29 +220,31 @@ class PlotBack2Back:
     ######### PLOT THE SUPPLEMENTAL TIMECOURSE ##################
     def plot_full_timecourse(self, stats_df):
         """Plot full results for all ROIs and features"""
-        ymin = -0.2
         for roi, (_, roi_df) in zip(self.roi_titles, stats_df.groupby('roi_name', observed=True)):
             fig, axes = plt.subplots(5, 2, figsize=(7.5, 9), sharex=True, sharey=True)
             axes = axes.flatten()
-            ymax = 0.4 if roi not in ['EVC', 'PPA', 'FFA'] else 0.75
-            
-            self._plot_features(roi_df, axes, ymin, ymax)
+            if self.metric == 'r':
+                ymin, ymax, stats_pos, text_dy = -0.2, (0.4 if roi not in ['EVC', 'PPA', 'FFA'] else 0.75), -.12, 0.0075
+            else:
+                lo, hi, rng = self._data_range(roi_df)
+                stats_pos, text_dy = lo - 0.06 * rng, 0.02 * rng
+                ymin, ymax = lo - 0.12 * rng, hi + 0.05 * rng
+            self._plot_features(roi_df, axes, ymin, ymax, stats_pos, text_dy)
             fig.suptitle(roi)
             plt.tight_layout()
             for ext in ['pdf', 'png']:
                 plt.savefig(f'{self.output_dir}/supplemental_{roi}_timecourse.{ext}', dpi=200)
 
-    def _plot_features(self, roi_df, axes, ymin, ymax):
+    def _plot_features(self, roi_df, axes, ymin, ymax, stats_pos, text_dy):
         """Plot features for a specific ROI"""
         order_counter = 0
-        stats_pos = -.12
         
         for ifeature, (_, feature_df) in enumerate(roi_df.groupby('feature', observed=True)):
             feature, color, ax = self.feature_titles[ifeature], self.colors[ifeature], axes[ifeature]
             alpha = self._get_alpha(color)
             
             smoothed_data = self._smooth_data(feature_df)
-            self._plot_feature_data(ax, feature_df, smoothed_data, color, alpha, order_counter, stats_pos)
+            self._plot_feature_data(ax, feature_df, smoothed_data, color, alpha, order_counter, stats_pos, text_dy)
             ax.set_title(feature)
             ax.set_xlim([-200, 1000])
             ax.vlines(x=[0, 500], ymin=ymin, ymax=ymax,
@@ -240,13 +256,13 @@ class PlotBack2Back:
             ax.set_ylim([ymin, ymax])
             
             if ifeature % 2 == 0:
-                ax.set_ylabel('Prediction ($r$)')
+                ax.set_ylabel(self.ylabel)
             if ifeature >= 8:
                 ax.set_xlabel('Time (ms)')
             
             order_counter += 2
 
-    def _plot_feature_data(self, ax, feature_df, smoothed_data, color, alpha, order_counter, stats_pos):
+    def _plot_feature_data(self, ax, feature_df, smoothed_data, color, alpha, order_counter, stats_pos, text_dy):
         """Plot feature data on the given axes"""
         # Plot confidence interval
         ax.fill_between(x=feature_df['time'], 
@@ -268,7 +284,7 @@ class PlotBack2Back:
             if onset is None: 
                 onset = time_cluster.min()
                 ax.text(x=time_cluster.min(), 
-                        y=stats_pos+0.0075,
+                        y=stats_pos+text_dy,
                         s=f'{onset:.0f} ms',
                         fontsize=6)
             ax.hlines(y=stats_pos, xmin=time_cluster.min(),
@@ -293,25 +309,31 @@ class PlotBack2Back:
             lines, (ymin, ymax) = self._plot_reduced_timecourse(axes[iroi], 
                                                           title, roi_name,
                                                           roi_timecourse)
-            ymin_round, ymax_round = np.floor(ymin*10)/10, np.ceil(ymax*10)/10
+            if self.metric == 'r':
+                ymin_round, ymax_round = np.floor(ymin*10)/10, np.ceil(ymax*10)/10
+            else:
+                ymin_round, ymax_round = ymin, ymax
             axes[iroi].vlines(x=[0, 500], ymin=ymin_round, ymax=ymax_round,
                     linestyles='dashed', colors='grey',
                     linewidth=1, zorder=0)
             axes[iroi].set_ylim([ymin_round, ymax_round])
-            axes[iroi].set_ylabel('Prediction ($r$)')
+            axes[iroi].set_ylabel(self.ylabel)
             if iroi == (n_rois - 1):
                 axes[iroi].tick_params(axis='x', labelsize=8)
                 axes[iroi].set_xlabel('Time (ms)')
             else:
                 axes[iroi].set_xticklabels([])
 
-            if roi_name == 'EVC':
+            if self.metric == 'r2':
+                pass  # matplotlib's default ticks
+            elif roi_name == 'EVC':
                 yticks = list(np.arange(ymin_round, ymax_round, 0.1)[::3])
             elif 'STS' in roi_name:
                 yticks = list(np.arange(ymin_round, ymax_round, 0.1)[::2])
             else:
                 yticks = list(np.arange(ymin_round, ymax_round, 0.1))
-            axes[iroi].set_yticks(yticks)
+            if self.metric == 'r':
+                axes[iroi].set_yticks(yticks)
 
         fig.legend(lines, self.reduced_features_legends, 
                     loc="lower center",         # Position the legend at the bottom-center
@@ -332,7 +354,11 @@ class PlotBack2Back:
     def _plot_reduced_timecourse(self, ax, title, roi_name, cur_df):
         """Plot reduced ROI results"""
         order_counter = 0
-        stats_pos = self.stats_pos_start[roi_name]
+        if self.metric == 'r':
+            stats_pos, step, text_dy = self.stats_pos_start[roi_name], 0.075, 0.0075
+        else:
+            lo, hi, rng = self._data_range(cur_df)
+            stats_pos, step, text_dy = lo - 0.08 * rng, 0.1 * rng, 0.025 * rng
         custom_lines = []
         iterator = zip(self.reduced_colors, cur_df.groupby('feature', observed=True))
         for color, (_, feature_df) in iterator:
@@ -360,13 +386,13 @@ class PlotBack2Back:
                 if onset is None:
                     onset = time_cluster.min()
                     ax.text(x=time_cluster.min(), 
-                            y=stats_pos+0.0075,
+                            y=stats_pos+text_dy,
                             s=f'{onset:.0f} ms',
                             fontsize=6)
                 ax.hlines(y=stats_pos, xmin=time_cluster.min(),
                         xmax=time_cluster.max(),
                         color=color, zorder=0, linewidth=1.5)
-            stats_pos -= 0.075
+            stats_pos -= step
             order_counter += 1
             
         ymin, ymax = ax.get_ylim()
@@ -437,6 +463,8 @@ def main():
                         default='data/interim/PlotBack2BackTS')
     parser.add_argument('--overwrite', action=argparse.BooleanOptionalAction, default=False,
                         help='whether to redo the summary statistics')
+    parser.add_argument('--metric', type=str, default='r', choices=['r', 'r2'],
+                        help='score in the input files: r (Pearson) or r2 (R^2); sets the y label and layout')
     parser.add_argument('--final_plot', '-p', type=str, default=None,
                         help='optional folder to copy Figure4.pdf and the supplemental PDFs to')
     args = parser.parse_args()
