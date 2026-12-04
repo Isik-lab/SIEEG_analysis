@@ -15,6 +15,9 @@ set -e
 cd /orcd/data/ngk/001/users/emaliem/SIEEG_analysis_touchstone
 export PYTHONPATH=.:scripts
 export CUDA_VISIBLE_DEVICES=  # CPU only: the same numerics on every node
+# one thread per allocated CPU: unset, numpy/torch start one per core on the node and
+# oversubscribe the 8 allocated CPUs (2-5x slower on busy nodes)
+export OMP_NUM_THREADS=$SLURM_CPUS_PER_TASK MKL_NUM_THREADS=$SLURM_CPUS_PER_TASK OPENBLAS_NUM_THREADS=$SLURM_CPUS_PER_TASK
 PY=/orcd/data/ngk/001/users/emaliem/miniconda3/envs/eeg/bin/python
 S=$(printf "%02d" $SLURM_ARRAY_TASK_ID)
 FMRI=${FMRI:-data/interim/ReorganizefMRI}      # override: FMRI=... OUT=... ROIS="MT EBA" sbatch --export=ALL ...
