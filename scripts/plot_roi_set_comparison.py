@@ -1,5 +1,5 @@
 """Group ROI-decoding results for selected ROIs from two ROI definitions, overlaid
-(default: MT and EBA, original fracridge vs revised GLMsingle ROIs).
+(default: MT and EBA, original vs revised ROI definitions).
 
 Same statistics as plot_roi_decoding.py, separately for each ROI definition:
   score   Pearson r, averaged over fMRI then EEG participants (not chance-corrected)
@@ -24,8 +24,8 @@ from plot_roi_decoding import load_roi_arrays, load_timecourse, SMOOTH_WINDOW
 from src.temporal import smooth
 
 SETS = [  # (label, regression dir, colour)
-    ('Original ROIs (fracridge)', 'data/interim/fMRIRegressionTS', '#888888'),
-    ('Revised ROIs (GLMsingle)', 'data/interim/fMRIRegressionTS_glmsingle_MT-EBA', '#338ea7'),
+    ('Original ROIs', 'data/interim/fMRIRegression', '#888888'),
+    ('Revised ROIs', 'data/interim/fMRIRegression_glmsingle_MT-EBA', '#338ea7'),
 ]
 TITLES = {'MT': 'MT', 'EBA': 'EBA', 'EVC': 'EVC', 'LOC': 'LOC', 'pSTS': 'pSTS-SI', 'aSTS': 'aSTS-SI'}
 
