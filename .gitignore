@@ -20,3 +20,6 @@ scripts/eeg_preprocessing/textprogressbar/
 
 # private fMRI preprocessing repo (not for publication)
 SIfmri_preprocessing/
+
+# copyrighted reference PDFs
+reports/papers/
