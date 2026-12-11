@@ -9,7 +9,7 @@
 #SBATCH --mem=32G
 #SBATCH --output=/orcd/data/ngk/001/users/emaliem/SIEEG_analysis/data/interim/DiagnoseROIPaperDiff/diagnose.out
 set -e
-cd /orcd/data/ngk/001/users/emaliem/SIEEG_analysis_touchstone
+cd /orcd/data/ngk/001/users/emaliem/SIEEG_analysis
 export PYTHONPATH=.:scripts CUDA_VISIBLE_DEVICES=
 export OMP_NUM_THREADS=$SLURM_CPUS_PER_TASK MKL_NUM_THREADS=$SLURM_CPUS_PER_TASK OPENBLAS_NUM_THREADS=$SLURM_CPUS_PER_TASK
 for d in data/interim/fMRIRegressionPaper data/interim/fMRIRegressionPaperAlpha; do

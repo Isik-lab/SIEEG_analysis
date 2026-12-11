@@ -9,7 +9,7 @@
 #SBATCH --mem=64G
 #SBATCH --output=/orcd/data/ngk/001/users/emaliem/SIEEG_analysis/data/interim/fMRIWholeBrain/logs/average.out
 set -e
-cd /orcd/data/ngk/001/users/emaliem/SIEEG_analysis_touchstone
+cd /orcd/data/ngk/001/users/emaliem/SIEEG_analysis
 export PYTHONPATH=.:scripts
 n=$(ls data/interim/fMRIRegressionWholeBrain/sub-*_full-brain_time-479.parquet | wc -l)
 [ "$n" -eq 20 ] || { echo "expected 20 participants, found $n"; exit 1; }

@@ -11,7 +11,7 @@
 #SBATCH --mem=32G
 #SBATCH --output=/orcd/data/ngk/001/users/emaliem/SIEEG_analysis/data/interim/ROIBetas/logs/sub-%a.out
 set -e
-cd /orcd/data/ngk/001/users/emaliem/SIEEG_analysis_touchstone
+cd /orcd/data/ngk/001/users/emaliem/SIEEG_analysis
 export PYTHONPATH=.:scripts
 export CUDA_VISIBLE_DEVICES=  # CPU only, as the decoding fit
 PY=/orcd/data/ngk/001/users/emaliem/miniconda3/envs/eeg/bin/python

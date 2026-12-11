@@ -7,9 +7,9 @@
 #SBATCH --time=12:00:00
 #SBATCH --cpus-per-task=8
 #SBATCH --mem=64G
-#SBATCH --output=/orcd/data/ngk/001/users/emaliem/SIEEG_analysis_touchstone/data/interim/EEGDimensionality/logs/null-sub-%a.out
+#SBATCH --output=/orcd/data/ngk/001/users/emaliem/SIEEG_analysis/data/interim/EEGDimensionality/logs/null-sub-%a.out
 set -e
-cd /orcd/data/ngk/001/users/emaliem/SIEEG_analysis_touchstone
+cd /orcd/data/ngk/001/users/emaliem/SIEEG_analysis
 export PYTHONPATH=.:scripts
 export CUDA_VISIBLE_DEVICES=
 export OMP_NUM_THREADS=$SLURM_CPUS_PER_TASK MKL_NUM_THREADS=$SLURM_CPUS_PER_TASK OPENBLAS_NUM_THREADS=$SLURM_CPUS_PER_TASK

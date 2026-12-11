@@ -12,7 +12,7 @@
 #SBATCH --mem=24G
 #SBATCH --output=/orcd/data/ngk/001/users/emaliem/SIEEG_analysis/data/interim/ROIComparison/touchstone/logs/slurm_sub-%a.out
 set -e
-cd /orcd/data/ngk/001/users/emaliem/SIEEG_analysis_touchstone
+cd /orcd/data/ngk/001/users/emaliem/SIEEG_analysis
 export PYTHONPATH=.:scripts
 export CUDA_VISIBLE_DEVICES=  # CPU only: the same numerics on every node
 PY=/orcd/data/ngk/001/users/emaliem/miniconda3/envs/eeg/bin/python

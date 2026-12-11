@@ -11,7 +11,7 @@
 #SBATCH --mem=16G
 #SBATCH --output=/orcd/data/ngk/001/users/emaliem/SIEEG_analysis/data/interim/LatencyBootstrap/logs/chunk-%a.out
 set -e
-cd /orcd/data/ngk/001/users/emaliem/SIEEG_analysis_touchstone
+cd /orcd/data/ngk/001/users/emaliem/SIEEG_analysis
 export PYTHONPATH=.:scripts
 export CUDA_VISIBLE_DEVICES=
 # one thread per allocated CPU: unset, numpy/torch start one per core on the node and

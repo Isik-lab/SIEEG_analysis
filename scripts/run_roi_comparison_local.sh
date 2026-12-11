@@ -3,7 +3,7 @@
 # x {pearsonr, r2_score}, no permutations, revision alpha grid (script defaults).
 # Two runs at a time; skips outputs that exist.
 #   bash scripts/run_roi_comparison_local.sh
-cd /orcd/data/ngk/001/users/emaliem/SIEEG_analysis_touchstone
+cd /orcd/data/ngk/001/users/emaliem/SIEEG_analysis
 export PYTHONPATH=.:scripts
 export PY=/orcd/data/ngk/001/users/emaliem/miniconda3/envs/eeg/bin/python
 export DATA=/orcd/data/ngk/001/users/emaliem/SIEEG_analysis/data/interim
