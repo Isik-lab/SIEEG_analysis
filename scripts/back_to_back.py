@@ -44,7 +44,7 @@ class Back2Back:
         self.n_alphas = args.n_alphas
         self.n_perm = args.n_perm
         self.scoring = args.scoring
-        # CPU only: deepjuice otherwise runs on any visible GPU (BUGFIXES bug 8)
+        # CPU only: deepjuice otherwise runs on any visible GPU
         self.device = 'cpu'
         self.out_dir = args.out_dir
         self.eeg_file = args.eeg_file
@@ -114,7 +114,7 @@ class Back2Back:
         """Ridge test predictions. pearsonr: deepjuice ridge, alpha by leave-one-out
         Pearson r. r2_score: ridge_gcv_batched, intercept and alpha per target by
         leave-one-out squared error (= sklearn RidgeCV); deepjuice cannot choose alpha
-        by R^2 (BUGFIXES bug 1)."""
+        by R^2."""
         if self.scoring == 'r2_score':
             alphas = np.logspace(self.alpha_start, self.alpha_stop, self.n_alphas)
             yhat, _ = ridge_gcv_batched(X_train.cpu().numpy()[None], y_train.cpu().numpy(),

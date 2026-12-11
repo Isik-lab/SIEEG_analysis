@@ -23,3 +23,8 @@ SIfmri_preprocessing/
 
 # copyrighted reference PDFs
 reports/papers/
+
+# local notes and Claude instructions (kept on disk, not in the repository)
+BUGFIXES.md
+CLAUDE.md
+MANUSCRIPT_EDITING.md
