@@ -19,6 +19,9 @@ class ReorganizefMRI:
         self.fwhm = args.fwhm
         self.rois = ['EVC', 'MT', 'EBA', 'LOC', 'FFA',
                      'PPA', 'pSTS', 'face-pSTS', 'aSTS']
+        # ROIs whose overlap is removed: the ROIs above plus TPJ, as in the original
+        # localizer pipeline (data/raw/localizers/*_overlap.csv)
+        self.overlap_rois = self.rois + ['TPJ']
         self.streams = ['evc']
         self.streams += [f'{level}_{stream}' for level in ['mid', 'high'] for stream in ['ventral', 'lateral', 'parietal']]
 
@@ -49,20 +52,44 @@ class ReorganizefMRI:
             roi_labels = np.zeros_like(reliability_mask, dtype='object')
             stream_labels = np.zeros_like(reliability_mask, dtype='object')
 
-            # Add the roi labels
+            # Load the localizer masks (before the reliability mask)
+            def load_roi_mask(roi, hemi):
+                f = glob(f'{self.data_dir}/raw/localizers/sub-{sub}/sub-{sub}*roi-{roi}_hemi-{hemi}*mask.nii.gz')
+                assert len(f) == 1, f'expected one mask for sub-{sub} {roi} {hemi}, found {f}'
+                return nib.load(f[0]).get_fdata().astype('bool')
+            roi_masks = {hemi: {roi: load_roi_mask(roi, hemi) for roi in self.overlap_rois}
+                         for hemi in ['lh', 'rh']}
+
+            # Drop overlapping voxels as in McMahon et al. (2023): a voxel in two or more
+            # localizer ROIs (within a hemisphere) is removed from all of them.
+            for hemi in ['lh', 'rh']:
+                n_rois = np.sum([m.astype(int) for m in roi_masks[hemi].values()], axis=0)
+                shared = n_rois >= 2
+                for roi in self.overlap_rois:
+                    n_before = roi_masks[hemi][roi].sum()
+                    roi_masks[hemi][roi] = roi_masks[hemi][roi] & ~shared
+                    n_drop = n_before - roi_masks[hemi][roi].sum()
+                    if n_drop:
+                        print(f'sub-{sub} {hemi} {roi}: dropped {n_drop} of {n_before} overlapping voxels')
+
+            # Add the roi labels (each voxel now belongs to at most one ROI)
             for roi in self.rois:
                 roi_mask = []
                 for hemi in ['lh', 'rh']:
-                    hemi_mask_file = glob(f'{self.data_dir}/raw/localizers/sub-{sub}/sub-{sub}*roi-{roi}*hemi-{hemi}*mask.nii.gz')[0]
-                    hemi_mask = nib.load(hemi_mask_file).get_fdata().astype('bool')
-                    hemi_reliability_mask = np.logical_and(reliability_mask, hemi_mask)
+                    hemi_reliability_mask = np.logical_and(reliability_mask, roi_masks[hemi][roi])
+                    # (lh and rh masks of the same ROI can share midline voxels, e.g. EVC)
+                    prev = roi_labels[hemi_reliability_mask]
+                    assert np.all((prev == 0) | (prev == roi)), f'{roi} overlaps another ROI'
                     roi_labels[hemi_reliability_mask] = roi
                     roi_mask.append(hemi_reliability_mask[..., np.newaxis])
                 print(f'{roi}: ', np.mean(reliability[np.any(np.concatenate(roi_mask, axis=-1), axis=-1)]**2))
 
-            # Add the stream labels
-            for stream in self.streams:
-                stream_mask_file = glob(f'{self.data_dir}/raw/streams/sub-{sub}/sub-{sub}*roi-{stream}*mask.nii.gz')[0]
+            # Add the stream labels (not used by the current analyses)
+            stream_dir = f'{self.data_dir}/raw/streams/sub-{sub}'
+            if not Path(stream_dir).exists():
+                print(f'WARNING: {stream_dir} not found; stream_name is "none" for sub-{sub}')
+            for stream in (self.streams if Path(stream_dir).exists() else []):
+                stream_mask_file = glob(f'{stream_dir}/sub-{sub}*roi-{stream}*mask.nii.gz')[0]
                 stream_mask = nib.load(stream_mask_file).get_fdata().astype('bool')
                 stream_reliability_mask = np.logical_and(reliability_mask, stream_mask)
                 stream_labels[stream_reliability_mask] = stream
