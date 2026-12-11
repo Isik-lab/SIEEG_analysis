@@ -4,7 +4,6 @@
 # One task = one comparison x one chunk of CHUNK permutations; task id = pair * N_CHUNK + chunk.
 #   back-to-back (4 pairs):  ANALYSIS=b2b sbatch --array=0-39 scripts/run_latency_permutation.sbatch
 #   ROI decoding (5 pairs):  ANALYSIS=roi sbatch --array=0-49 scripts/run_latency_permutation.sbatch
-# Without peak normalization: EXTRA="--no-normalize --out_dir data/interim/LatencyPermutationB2B_nonorm"
 # Then: python scripts/latency_permutation.py --analysis {b2b,roi} --pairs scripts/latency_pairs_{b2b,roi}.txt --summarize
 #SBATCH --partition=ou_bcs_normal
 #SBATCH --job-name=latency_perm

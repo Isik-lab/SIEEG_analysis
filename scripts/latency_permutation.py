@@ -67,7 +67,6 @@ def main():
     ap.add_argument('--n_flip', type=int, default=N_FLIP)
     ap.add_argument('--seed', type=int, default=0, help='swap seed (same swaps for every pair)')
     ap.add_argument('--tmin', type=float, default=0)
-    ap.add_argument('--no-normalize', dest='normalize', action='store_false')
     ap.add_argument('--out_dir', default=None,
                     help='default: data/interim/LatencyPermutationB2B or LatencyPermutation')
     args = ap.parse_args()
@@ -96,11 +95,11 @@ def main():
     perms = np.arange(args.perm_start, args.perm_stop)
     observed, perm = swap_permutation_onsets(d[:, labels.index(a)], d[:, labels.index(b)], times,
                                              perms, seed=args.seed, n_flip=args.n_flip,
-                                             tmin=args.tmin, normalize=args.normalize)
+                                             tmin=args.tmin)
     out = f'{out_dir}/{stem(a, b)}_perm-{args.perm_start:05d}-{args.perm_stop:05d}.npz'
     np.savez(out, observed=observed, perm=perm, perms=perms, times=times,
              pair=np.array([a, b]), n_subj=d.shape[0], seed=args.seed, n_flip=args.n_flip,
-             normalize=args.normalize)
+             normalize=True)
     print(f'{a} > {b}: observed onsets {observed}; permutations {perms[0]}-{perms[-1]}: '
           f'{np.isnan(perm).any(axis=1).mean():.3f} with a missing onset -> {out}')
 

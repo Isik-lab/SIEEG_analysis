@@ -77,13 +77,13 @@ def peak_normalize(d, times, tmin=0):
 
 
 def swap_permutation_onsets(dA, dB, times, perms, seed=0, n_flip=10000, flip_seed=0,
-                            tmin=0, alpha=0.05, normalize=True):
+                            tmin=0, alpha=0.05):
     """Within-participant label-swap permutation null for the onset difference
     onset(A) - onset(B) (Maris & Oostenveld, 2007, design for paired conditions).
 
     dA, dB: (n_subj, n_time) score minus each participant's chance level for the
     two cells (same participants, same order). Each cell is peak-normalized first
-    (normalize=True). In permutation k every participant's A and B time courses are
+    (the unnormalized option was removed 2026-12-11: its results were amplitude-driven). In permutation k every participant's A and B time courses are
     swapped with probability 1/2, drawn from default_rng([seed, k]): the swaps depend
     only on k, so results do not depend on how permutations are split into chunks,
     and every pair of cells uses the same swaps. Each pseudo-cell's onset comes from
@@ -93,8 +93,7 @@ def swap_permutation_onsets(dA, dB, times, perms, seed=0, n_flip=10000, flip_see
     Returns observed (onset_A, onset_B) and permuted onsets (len(perms), 2);
     NaN = no significant cluster."""
     dA, dB = np.asarray(dA, float), np.asarray(dB, float)
-    if normalize:
-        dA, dB = peak_normalize(dA, times, tmin), peak_normalize(dB, times, tmin)
+    dA, dB = peak_normalize(dA, times, tmin), peak_normalize(dB, times, tmin)
     kw = dict(n_flip=n_flip, flip_seed=flip_seed, tmin=tmin, alpha=alpha)
     observed = np.array([group_onset(dA, times, **kw), group_onset(dB, times, **kw)])
     perms = np.asarray(perms)
