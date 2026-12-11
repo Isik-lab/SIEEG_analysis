@@ -10,7 +10,7 @@ EEG participants) is sampled onto the surface between fMRIPrep's smoothwm and pi
 GIFTIs (linear interpolation) and drawn on the inflated surface with the FreeSurfer
 sulcal depth. Only vertices inside the participant's reliability mask (the voxels that
 were predicted) are coloured; negative r is shown as 0. One colour scale for all
-panels (0 to --vmax).
+panels (0 to --vmax, 0.35 as in the original figure; larger r saturates).
 Replaces notebooks/plot_whole_brain.ipynb (FreeSurfer mri_vol2surf + plotly).
 
     python scripts/plot_whole_brain.py      # nilearn conda env
@@ -35,6 +35,9 @@ T0, STEP = -200, 2.5                    # first sample and sampling interval of 
 VIEWS = ['lateral', 'ventral']
 MAIN_SUBJECT = '02'
 SUPP_SUBJECTS = ['01', '03', '04']
+PANEL_DPI = 200     # panel resolution (dots per inch of the 5 in render)
+SUPERSAMPLE = 2     # rendered at this multiple of PANEL_DPI, then averaged down
+FIG_DPI = 300
 
 
 def crop(img):
@@ -64,7 +67,21 @@ def surface_map(img, surfs, mask_img):
     return np.where(inside & (r == 0), 1e-6, r)   # keep r = 0 visible (above the threshold)
 
 
-def render(surf_map, surfs, view, cmap, vmax):
+def downsample(img, f):
+    """Shrink an RGBA image by an integer factor, averaging f x f blocks with the colour
+    weighted by alpha (premultiplied), so edges fade out without dark or light fringes."""
+    h, w = (img.shape[0] // f) * f, (img.shape[1] // f) * f
+    img = img[:h, :w].astype(np.float64)
+    a = img[..., 3:4]
+    blocks = lambda x: x.reshape(h // f, f, w // f, f, -1).mean(axis=(1, 3))
+    a_mean = blocks(a)
+    rgb = blocks(img[..., :3] * a) / np.maximum(a_mean, 1e-12)
+    return np.concatenate([np.clip(rgb, 0, 1), a_mean], axis=-1).astype(np.float32)
+
+
+def render(surf_map, surfs, view, cmap, vmax, dpi=PANEL_DPI, supersample=SUPERSAMPLE):
+    """One view on a transparent background. nilearn draws the mesh without anti-aliasing,
+    so the panel is rendered at `supersample` times the resolution and averaged down."""
     fig = plt.figure(figsize=(5, 5))
     ax = fig.add_axes([0, 0, 1, 1], projection='3d')
     plot_surf_stat_map(surfs['inflated'], surf_map, hemi='right', view=view,
@@ -72,13 +89,16 @@ def render(surf_map, surfs, view, cmap, vmax):
                        cmap=cmap, vmin=0, vmax=vmax, symmetric_cbar=False,
                        threshold=1e-7, colorbar=False, axes=ax, figure=fig)
     buf = io.BytesIO()
-    fig.savefig(buf, format='png', dpi=250, transparent=True)
+    fig.savefig(buf, format='png', dpi=dpi * supersample, transparent=True)
     plt.close(fig)
     buf.seek(0)
-    img = crop(plt.imread(buf))
+    img = plt.imread(buf)
+    pad = (-img.shape[0]) % supersample, (-img.shape[1]) % supersample
+    img = downsample(np.pad(img, ((0, pad[0]), (0, pad[1]), (0, 0))), supersample)
+    img = crop(img)
     if view == 'ventral':
         img = np.rot90(img, 2)   # posterior to the left, as in the lateral view
-    return img
+    return np.ascontiguousarray(img)
 
 
 def subject_panels(args, sub, cmap):
@@ -123,7 +143,7 @@ def draw_rows(fig, H, panels, top, overlap):
         for i, t in enumerate(TIMES):
             ax = fig.add_axes([(MAP_LEFT + i * w * (1 - overlap)) / WIDTH, y / H,
                                w / WIDTH, heights[view] / H])
-            ax.imshow(panels[view, t], interpolation='lanczos')
+            ax.imshow(panels[view, t], interpolation='antialiased', interpolation_stage='rgba')
             ax.set_axis_off()
             ax.set_anchor('SW')
         y -= ROW_GAP
@@ -145,17 +165,19 @@ def time_axis(fig, H, w, overlap, y):
 
 def colorbar(fig, H, cmap, vmax, bottom, height):
     cax = fig.add_axes([14.45 / WIDTH, bottom / H, 0.18 / WIDTH, height / H])
-    cb = fig.colorbar(ScalarMappable(norm=Normalize(0, vmax), cmap=cmap), cax=cax)
+    cb = fig.colorbar(ScalarMappable(norm=Normalize(0, vmax), cmap=cmap), cax=cax, extend='max',
+                      extendfrac=0.05)
     cb.set_ticks(np.round(np.arange(0, vmax + 1e-9, 0.1), 1))
     cb.ax.tick_params(labelsize=12)
     cb.set_label('Prediction ($r$)', fontsize=14, rotation=270, labelpad=18)
     cb.outline.set_visible(False)
+    cb.ax.minorticks_off()
 
 
 def save(fig, out):
     out.parent.mkdir(parents=True, exist_ok=True)
-    for ext in ['pdf', 'png']:
-        fig.savefig(f'{out}.{ext}', dpi=200)
+    for ext in ['pdf', 'png']:   # transparent, so nothing needs to be cut out later
+        fig.savefig(f'{out}.{ext}', dpi=FIG_DPI, transparent=True)
     plt.close(fig)
     print(f'wrote {out}.pdf/.png')
 
@@ -163,7 +185,7 @@ def save(fig, out):
 def cached_panels(args, sub, cmap):
     """Rendered panels of one participant, from out_dir/panels if they were rendered
     with the same --vmax (rendering takes a few minutes per participant)."""
-    cache = Path(args.out_dir) / 'panels' / f'sub-{sub}_vmax-{args.vmax:g}.npz'
+    cache = Path(args.out_dir) / 'panels' / f'sub-{sub}_vmax-{args.vmax:g}_ss-{SUPERSAMPLE}.npz'
     if cache.exists() and not args.rerender:
         z = np.load(cache)
         return {(v, t): z[f'{v}_{t}'] for v in VIEWS for t in TIMES}
@@ -178,13 +200,20 @@ def main():
     ap.add_argument('--raw', default='data/raw')
     ap.add_argument('--in_dir', default='data/interim/fMRIWholeBrain')
     ap.add_argument('--out_dir', default='data/interim/PlotWholeBrain')
-    ap.add_argument('--vmax', type=float, default=0.5)
+    ap.add_argument('--vmax', type=float, default=0.35,
+                    help='top of the colour scale; larger r is shown in the top colour')
     ap.add_argument('--overlap', type=float, default=0.2,
                     help='fraction of each panel covered by the next one')
     ap.add_argument('--rerender', action='store_true',
                     help='render the surfaces again instead of using out_dir/panels')
+    ap.add_argument('--render_only', metavar='SUB',
+                    help='only render (and cache) the panels of this fMRI participant, '
+                         'e.g. to render the participants in parallel')
     args = ap.parse_args()
     cmap = sns.color_palette('mako', as_cmap=True)
+    if args.render_only:
+        cached_panels(args, args.render_only, cmap)
+        return
     out_dir = Path(args.out_dir)
     axis_h = 1.3   # room for the time axis (in)
 
