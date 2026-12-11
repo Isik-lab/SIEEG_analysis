@@ -21,7 +21,7 @@ PY=/orcd/data/ngk/001/users/emaliem/miniconda3/envs/eeg/bin/python
 CHUNK=${CHUNK:-50}
 START=$((SLURM_ARRAY_TASK_ID * CHUNK)); STOP=$((START + CHUNK))
 [ "$SLURM_ARRAY_TASK_ID" -eq 0 ] && START=-1
-ANALYSIS=${ANALYSIS:-roi}   # b2b: ANALYSIS=b2b REG_DIR=data/interim/Back2Back_R2 OUT_DIR=data/interim/LatencyBootstrapB2B_R2 CHUNK=25 --array=0-39
+ANALYSIS=${ANALYSIS:-roi}   # b2b: ANALYSIS=b2b REG_DIR=data/interim/Back2Back OUT_DIR=data/interim/LatencyBootstrapB2B CHUNK=25 --array=0-39
 REG_DIR=${REG_DIR:-data/interim/fMRIRegression}
 OUT_DIR=${OUT_DIR:-data/interim/LatencyBootstrap}
 # all regression outputs must exist (20 ROI files, or 200 back-to-back files)
