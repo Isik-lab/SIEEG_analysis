@@ -115,7 +115,7 @@ def bootstrap_gpu(y_true, y_pred, score_type='pearsonr',
     return r_var
 
 
-def compute_null_clusters(nulls, alpha=0.05, desc=None, verbose=False):
+def _compute_null_clusters_loop(nulls, alpha=0.05, desc=None, verbose=False):
     """
         inputs:
             nulls: 2d numpy array, the first dim is the time points and second is the number of permutations
@@ -158,6 +158,60 @@ def compute_null_clusters(nulls, alpha=0.05, desc=None, verbose=False):
     return np.array(cluster_null)
 
 
+def compute_null_clusters(nulls, alpha=0.05, desc=None, verbose=False, compare_to=None):
+    """Largest cluster mass of every permutation (0 if it has no cluster), vectorized.
+
+    Same result as _compute_null_clusters_loop (the original per-draw loop):
+    a draw's time point is in a cluster when its p against all draws,
+    #(draws >= value) / n_perm, is below alpha. With c = #(draws >= v) an integer,
+    c / n < alpha  <=>  c <= m  <=>  v > (m+1)-th largest value at that time point,
+    where m is the largest integer with m / n < alpha (ties handled exactly).
+    Cluster mass = sum of the draw's values over a run of consecutive time points.
+
+    nulls: (n_time, n_perm). desc, verbose: unused (kept for the old signature).
+    compare_to: optional cluster masses the null will be compared with (see
+      cluster_correction). Masses are summed in a different order from the loop, so
+      they can differ in the last bits; only draws within 1e-9 (relative) of one of
+      these values are recomputed with the loop's exact summation, which is all that
+      can change a comparison. None = recompute every draw (identical to the loop)."""
+    v = np.asarray(nulls, dtype=float).T                          # (n_perm, n_time)
+    n_perm, n_time = v.shape
+    m = int(np.sum(np.arange(n_perm + 1) / n_perm < alpha)) - 1
+    if m < 0:
+        return np.zeros(n_perm)
+    crit = -np.partition(-v, m, axis=0)[m]                        # (m+1)-th largest
+    mask = v > crit
+    start = mask & ~np.concatenate([np.zeros((n_perm, 1), bool), mask[:, :-1]], axis=1)
+    run = np.cumsum(start, axis=1) * mask                         # 0 = not in a cluster
+    ids = (np.arange(n_perm)[:, None] * (n_time + 1) + run).ravel()
+    mass = np.bincount(ids, weights=(v * mask).ravel(), minlength=n_perm * (n_time + 1))
+    mass = mass.reshape(n_perm, n_time + 1)[:, 1:]
+    # bincount sums in a different order from np.sum, so masses can differ in the last
+    # bits; the observed draw is also in the null, so recompute each draw's largest
+    # mass(es) exactly as the loop does (np.sum of a contiguous (k, 1) copy)
+    nulls = np.asarray(nulls, dtype=float)
+    out = np.zeros(n_perm)
+    best = mass.max(axis=1)
+    has = mask.any(axis=1)
+    out[has] = np.maximum(best[has], 0)
+    rows = np.flatnonzero(has)
+    if compare_to is not None:
+        ref = np.atleast_1d(np.asarray(compare_to, dtype=float))
+        if ref.size == 0:
+            return out
+        tol = 1e-9 * np.maximum(1.0, np.abs(best[rows]))
+        near = (np.abs(best[rows, None] - ref[None, :]) <= tol[:, None]).any(axis=1)
+        rows = rows[near]
+    for i in rows:
+        out[i] = 0
+        for r in np.flatnonzero(mass[i] >= best[i] - 1e-9 * max(1.0, abs(best[i]))) + 1:
+            idx = np.flatnonzero(run[i] == r)
+            val = np.sum(nulls[idx[0]:idx[-1] + 1, i:i + 1].copy())
+            if val > out[i]:
+                out[i] = val
+    return out
+
+
 def cluster_correction(rs, ps, r_nulls, alpha=0.05, desc=None, verbose=False):
     """
         inputs:
@@ -169,11 +223,13 @@ def cluster_correction(rs, ps, r_nulls, alpha=0.05, desc=None, verbose=False):
         outputs: 
             cluster_ps: a vector of corrected p values. Unsignificant p values are unchanged
     """
-    cluster_nulls = compute_null_clusters(r_nulls, desc=desc, verbose=verbose)
     cluster_ps = ps.copy()
 
     # Label the clusters
     label, n = ndimage.label(ps < alpha)
+    observed = [np.sum(rs[label == i]) for i in range(1, n + 1)]
+    cluster_nulls = compute_null_clusters(r_nulls, desc=desc, verbose=verbose,
+                                          compare_to=observed)
 
     # If there are clusters, sum the r values and find whether they are 
     # greater than the randomly computed clusters

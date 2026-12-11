@@ -1,0 +1,8 @@
+# Pre-specified one-sided onset comparisons, ROI decoding (A > B: A expected LATER).
+# Fixed 2026-12-07, before any permutation run.
+# Results: early activation in EVC, late activation in all other lateral regions
+MT > EVC
+LOC > EVC
+EBA > EVC
+pSTS > EVC
+aSTS > EVC

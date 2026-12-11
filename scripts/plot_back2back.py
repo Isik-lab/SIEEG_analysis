@@ -458,9 +458,9 @@ class PlotBack2Back:
 def main():
     parser = argparse.ArgumentParser(description='Plot the Back2Back regression results')
     parser.add_argument('--input_dir', '-i', type=str, help='Input file prefix',
-                        default='data/interim/Back2BackTS')
+                        default='data/interim/Back2Back')
     parser.add_argument('--output_dir', '-o', type=str, help='Output file prefix', 
-                        default='data/interim/PlotBack2BackTS')
+                        default='data/interim/PlotBack2Back')
     parser.add_argument('--overwrite', action=argparse.BooleanOptionalAction, default=False,
                         help='whether to redo the summary statistics')
     parser.add_argument('--metric', type=str, default='r', choices=['r', 'r2'],

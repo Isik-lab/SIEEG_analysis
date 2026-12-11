@@ -27,6 +27,15 @@ import pandas as pd
 from statsmodels.stats.multitest import multipletests
 
 TITLES = {'EVC': 'EVC', 'MT': 'MT', 'LOC': 'LOC', 'EBA': 'EBA', 'pSTS': 'pSTS-SI', 'aSTS': 'aSTS-SI'}
+# back-to-back order, names and colours (as in plot_back2back.py)
+B2B_ROIS = ['EVC', 'MT', 'LOC', 'EBA', 'pSTS', 'aSTS']
+B2B_FEATURES = ['alexnet', 'moten', 'expanse', 'object', 'agent_distance', 'facingness',
+                'joint_action', 'communication', 'valence', 'arousal']
+B2B_FEATURE_TITLES = ['AlexNet-conv2', 'motion energy', 'spatial expanse', 'object directedness',
+                      'agent distance', 'facingness', 'joint action', 'communication',
+                      'valence', 'arousal']
+B2B_COLORS = ['#fed395', '#fea973', '#fa7d5e', '#e95462', '#c83e73', '#a3307e', '#7e2482',
+              '#59157e', '#331067', '#120d31']
 
 
 def load_boot(in_dir, analysis='roi'):
@@ -86,10 +95,56 @@ def plot(out_file, summary):
         fig.savefig(f'{out_file}.{ext}', dpi=200)
 
 
+def plot_b2b(out_file, summary):
+    """Back-to-back onsets: only cells with a significant cluster in the full-sample
+    analysis (observed onset not NaN), grouped by ROI (name rotated, left of the feature
+    labels; lines between ROIs), features in the plot_back2back.py order and colours."""
+    df = summary.copy()
+    df[['feature', 'roi']] = df['roi_name'].str.split('|', expand=True)
+    df = df[df['onset'].notna()]
+    rows, groups = [], []  # rows: (feature title, data row); groups: (ROI title, first, last)
+    for roi in B2B_ROIS:
+        g = df[df['roi'] == roi]
+        if g.empty:
+            continue
+        start = len(rows)
+        for feat, title in zip(B2B_FEATURES, B2B_FEATURE_TITLES):
+            r = g[g['feature'] == feat]
+            if len(r):
+                rows.append((title, r.iloc[0]))
+        groups.append((TITLES[roi], start, len(rows) - 1))
+    fig, ax = plt.subplots(figsize=(4.8, 0.18 * len(rows) + 0.9))
+    y = np.arange(len(rows))[::-1]
+    for yi, (title, r) in zip(y, rows):
+        color = B2B_COLORS[B2B_FEATURES.index(r['feature'])]
+        ax.hlines(yi, r['low_ci'], r['high_ci'], color=color, lw=2)
+        ax.scatter(r['onset'], yi, color=color, edgecolor='black', linewidth=0.4, s=22, zorder=3)
+    ax.set_yticks(y, [t for t, _ in rows], fontsize=7)
+    ax.tick_params(axis='y', length=0)
+    ax.set_ylim(y.min() - 0.6, y.max() + 0.6)
+    ax.axvline(0, color='grey', ls='--', lw=1, zorder=0)
+    ax.set_xlabel('Onset latency (ms)')
+    ax.spines[['top', 'right', 'left']].set_visible(False)
+    fig.tight_layout()
+    fig.canvas.draw()   # final layout, so the tick-label positions below are exact
+    # ROI name centred on its rows, rotated, left of the feature labels
+    label_left = min(t.get_window_extent().x0 for t in ax.get_yticklabels())
+    x_roi = ax.transAxes.inverted().transform((label_left - 6, 0))[0]
+    for i, (name, first, last) in enumerate(groups):
+        yc = (y[first] + y[last]) / 2
+        ax.text(x_roi, yc, name, transform=ax.get_yaxis_transform(), rotation=90,
+                ha='right', va='center', fontweight='bold', fontsize=8)
+        if i < len(groups) - 1:   # line between this ROI and the next, across labels and plot
+            ax.axhline(y[last] - 0.5, xmin=x_roi - 0.08, xmax=1, color='0.6', lw=0.6,
+                       clip_on=False)
+    for ext in ['pdf', 'png']:
+        fig.savefig(f'{out_file}.{ext}', dpi=200, bbox_inches='tight')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    parser.add_argument('--in_dir', default='data/interim/LatencyBootstrapTS')
-    parser.add_argument('--out_dir', default='data/interim/PlotLatencyTS')
+    parser.add_argument('--in_dir', default='data/interim/LatencyBootstrap')
+    parser.add_argument('--out_dir', default='data/interim/PlotLatency')
     parser.add_argument('--analysis', choices=['roi', 'b2b'], default='roi')
     parser.add_argument('--pairs', action=argparse.BooleanOptionalAction, default=True,
                         help='also the paired onset differences of every pair of labels')
@@ -99,7 +154,10 @@ def main():
     labels, full, boot = load_boot(args.in_dir, a)
     summary = summarize(labels, full, boot)
     summary.to_csv(f'{args.out_dir}/{a}_onset_summary.csv', index=False)
-    plot(f'{args.out_dir}/{a}_onsets', summary)
+    if a == 'b2b':
+        plot_b2b(f'{args.out_dir}/{a}_onsets', summary)
+    else:
+        plot(f'{args.out_dir}/{a}_onsets', summary)
     print(f'{len(boot)} bootstrap samples')
     print(summary.to_string(index=False))
     if args.pairs:

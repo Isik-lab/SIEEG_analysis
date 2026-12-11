@@ -13,8 +13,8 @@ Output: <out_dir>/<analysis>_boot-<start>-<stop>.npz with labels, boots, onsets.
 the same participants in each bootstrap sample, so any two cells can be compared later.
 
     python scripts/latency_bootstrap.py --boot_start -1 --boot_stop 0
-    python scripts/latency_bootstrap.py --analysis b2b --reg_dir data/interim/Back2BackTS_R2 \
-        --out_dir data/interim/LatencyBootstrapB2BTS_R2
+    python scripts/latency_bootstrap.py --analysis b2b --reg_dir data/interim/Back2Back_R2 \
+        --out_dir data/interim/LatencyBootstrapB2B_R2
 """
 import argparse
 from glob import glob
@@ -56,8 +56,8 @@ def main():
     parser.add_argument('--boot_stop', type=int, default=1000)
     parser.add_argument('--n_flip', type=int, default=N_FLIP)
     parser.add_argument('--tmin', type=float, default=0, help='earliest onset considered (ms)')
-    parser.add_argument('--reg_dir', type=str, default='data/interim/fMRIRegressionTS')
-    parser.add_argument('--out_dir', type=str, default='data/interim/LatencyBootstrapTS')
+    parser.add_argument('--reg_dir', type=str, default='data/interim/fMRIRegression')
+    parser.add_argument('--out_dir', type=str, default='data/interim/LatencyBootstrap')
     args = parser.parse_args()
 
     Path(args.out_dir).mkdir(parents=True, exist_ok=True)

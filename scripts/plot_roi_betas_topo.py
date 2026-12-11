@@ -112,11 +112,11 @@ def plot_grid(out_file, binned, quantity, rois, titles, channels, info, sphere, 
 
 def main():
     parser = argparse.ArgumentParser(description='Topomaps of the EEG -> fMRI ROI decoding weights')
-    parser.add_argument('--beta_dir', '-b', type=str, default='data/interim/ROIBetasTS')
+    parser.add_argument('--beta_dir', '-b', type=str, default='data/interim/ROIBetas')
     parser.add_argument('--vhdr', type=str, default='data/raw/SIdyads_EEG/sub-01/sub-01.vhdr')
     parser.add_argument('--decoding_csv', type=str,
-                        default='data/interim/PlotROIDecodingTS/roi_decoding_timecourse.csv')
-    parser.add_argument('--out_dir', '-o', type=str, default='data/interim/PlotROIBetasTS')
+                        default='data/interim/PlotROIDecoding/roi_decoding_timecourse.csv')
+    parser.add_argument('--out_dir', '-o', type=str, default='data/interim/PlotROIBetas')
     parser.add_argument('--bin_size', type=float, default=50)
     parser.add_argument('--bin_range', type=float, nargs=2, default=[0, 500])
     args = parser.parse_args()

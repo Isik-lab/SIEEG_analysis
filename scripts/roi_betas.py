@@ -10,7 +10,7 @@ and src.regression.ridge (deepjuice TorchRidgeGCV, no intercept, alpha per targe
 by leave-one-out Pearson over logspace(-1, 7, 33), no PCA rotation). The weights are
 that fit's coef_ (ridge(..., return_betas=True)); its test predictions are
 X_test @ beta, and the held-out Pearson r is saved for checking against
-data/interim/fMRIRegressionTS.
+data/interim/fMRIRegression.
 
 Saved to --betas_dir/<sub>_roi_betas.parquet, one row per time x channel x target:
   beta     ridge weight (z-scored EEG -> z-scored ROI response)
@@ -88,7 +88,7 @@ def main():
     parser.add_argument('--eeg_file', '-e', type=str,
                         default='data/interim/eegPreprocessing/all_trials/sub-01.parquet')
     parser.add_argument('--fmri_dir', '-f', type=str, default='data/interim/ReorganizefMRI')
-    parser.add_argument('--betas_dir', '-o', type=str, default='data/interim/ROIBetasTS')
+    parser.add_argument('--betas_dir', '-o', type=str, default='data/interim/ROIBetas')
     parser.add_argument('--alpha_start', type=int, default=-1)
     parser.add_argument('--alpha_stop', type=int, default=7)
     parser.add_argument('--n_alphas', type=int, default=33)

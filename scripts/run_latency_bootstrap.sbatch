@@ -9,7 +9,7 @@
 #SBATCH --time=2:00:00
 #SBATCH --cpus-per-task=4
 #SBATCH --mem=16G
-#SBATCH --output=/orcd/data/ngk/001/users/emaliem/SIEEG_analysis/data/interim/LatencyBootstrapTS/logs/chunk-%a.out
+#SBATCH --output=/orcd/data/ngk/001/users/emaliem/SIEEG_analysis/data/interim/LatencyBootstrap/logs/chunk-%a.out
 set -e
 cd /orcd/data/ngk/001/users/emaliem/SIEEG_analysis_touchstone
 export PYTHONPATH=.:scripts
@@ -21,9 +21,9 @@ PY=/orcd/data/ngk/001/users/emaliem/miniconda3/envs/eeg/bin/python
 CHUNK=${CHUNK:-50}
 START=$((SLURM_ARRAY_TASK_ID * CHUNK)); STOP=$((START + CHUNK))
 [ "$SLURM_ARRAY_TASK_ID" -eq 0 ] && START=-1
-ANALYSIS=${ANALYSIS:-roi}   # b2b: ANALYSIS=b2b REG_DIR=data/interim/Back2BackTS_R2 OUT_DIR=data/interim/LatencyBootstrapB2BTS_R2 CHUNK=25 --array=0-39
-REG_DIR=${REG_DIR:-data/interim/fMRIRegressionTS}
-OUT_DIR=${OUT_DIR:-data/interim/LatencyBootstrapTS}
+ANALYSIS=${ANALYSIS:-roi}   # b2b: ANALYSIS=b2b REG_DIR=data/interim/Back2Back_R2 OUT_DIR=data/interim/LatencyBootstrapB2B_R2 CHUNK=25 --array=0-39
+REG_DIR=${REG_DIR:-data/interim/fMRIRegression}
+OUT_DIR=${OUT_DIR:-data/interim/LatencyBootstrap}
 # all regression outputs must exist (20 ROI files, or 200 back-to-back files)
 N_FILES=${N_FILES:-$([ "$ANALYSIS" = b2b ] && echo 200 || echo 20)}
 n=$(ls $REG_DIR/sub-*.parquet | wc -l)
