@@ -136,15 +136,19 @@ plot_roi_surfaces:  ## the analysed ROIs on each fMRI participant's cortex -> Pl
 # 3. Whole-brain voxelwise prediction
 # ---------------------------------------------------------------------------
 .PHONY: whole_brain whole_brain_average voxel_dimensionality voxel_dimensionality_null \
-        stats_voxel_dimensionality
+        stats_voxel_dimensionality plot_whole_brain
 
 whole_brain:  ## ridge EEG -> every voxel (smoothed betas) -> fMRIRegressionWholeBrain
 	mkdir -p $(INTERIM)/fMRIRegressionWholeBrain/logs
 	sbatch --array=$(EEG_ARRAY) scripts/run_whole_brain.sbatch
 
-whole_brain_average:  ## average over EEG participants, NIfTI maps (Fig. 3) -> fMRIWholeBrain
+whole_brain_average:  ## average over EEG participants, one NIfTI map per time point -> fMRIWholeBrain
 	mkdir -p $(INTERIM)/fMRIWholeBrain/logs
 	sbatch scripts/run_whole_brain_average.sbatch
+
+plot_whole_brain:  ## maps on the inflated surface (Fig. 3, Fig. S7) -> PlotWholeBrain
+	$(call require,$(INTERIM)/fMRIWholeBrain,sub-*_time-*.nii.gz,1920)
+	$(PY_NILEARN) scripts/plot_whole_brain.py
 
 voxel_dimensionality:  ## effective dimensionality of the voxelwise EEG weights -> EEGDimensionality
 	mkdir -p $(INTERIM)/EEGDimensionality/logs

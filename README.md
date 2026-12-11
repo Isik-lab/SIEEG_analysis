@@ -77,7 +77,10 @@ wait for a stage's SLURM jobs to finish before starting the next.
 **3. Whole-brain prediction**
 - `fmri_regression.py --no-roi_mean --smoothing`: the same regression to every
   reliable voxel, with 12 mm smoothed betas. `fmri_whole_brain.py` averages over EEG
-  participants and writes NIfTI maps (Figure 3).
+  participants and writes one NIfTI map per time point.
+- `plot_whole_brain.py`: the maps on the inflated right hemisphere, every 50 ms from
+  50 to 300 ms (Figure 3, fMRI participant 2; Figure S7, participants 1, 3 and 4;
+  `nilearn` environment).
 - `voxel_beta_dimensionality.py`, `voxel_beta_dimensionality_null.py` and
   `stats_voxel_beta_dimensionality.py`: effective dimensionality of the voxelwise
   EEG weights against the pre-stimulus baseline (Figure S8).
