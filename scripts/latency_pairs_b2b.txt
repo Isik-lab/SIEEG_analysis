@@ -1,0 +1,10 @@
+# Pre-specified one-sided onset comparisons, back-to-back (A > B: A expected LATER).
+# Fixed 2026-12-07, before any permutation run; each line tests a manuscript claim.
+# Abstract/Results: low-level features in EVC early; hierarchy up to communication in aSTS-SI
+communication|aSTS > alexnet|EVC
+# Results: mid-level lateral regions represent social primitives later than low-level features in EVC
+agent_distance|LOC > alexnet|EVC
+# Abstract: mid-level features in mid-level regions earlier than high-level features in anterior regions
+communication|aSTS > agent_distance|LOC
+# Results/Discussion: communication follows social primitives (distance between agents)
+communication|aSTS > agent_distance|aSTS

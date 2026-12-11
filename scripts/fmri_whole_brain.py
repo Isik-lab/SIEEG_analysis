@@ -13,14 +13,15 @@ class fMRIWholeBrain:
     def __init__(self, args):
         self.process = 'fMRIWholeBrain'
         self.data_dir = f'{args.top_dir}/data'
-        self.out_dir = f'{self.data_dir}/interim/{self.process}'
+        self.in_dir = args.in_dir if args.in_dir else f'{self.data_dir}/interim/fMRIRegressionWholeBrain'
+        self.out_dir = args.out_dir if args.out_dir else f'{self.data_dir}/interim/{self.process}'
         self.n_eeg_samples = 480
         Path(self.out_dir).mkdir(parents=True, exist_ok=True)
 
     def load_files(self):
         df = None
         for time_ind in tqdm(range(0, self.n_eeg_samples), desc='Time loop', leave=True):
-            files = glob(f'{self.data_dir}/interim/fMRIRegression/sub-*_full-brain_time-{str(time_ind).zfill(3)}.parquet')
+            files = glob(f'{self.in_dir}/sub-*_full-brain_time-{str(time_ind).zfill(3)}.parquet')
             time_df = []
             for file in files:
                 eeg_subj = file.split('/')[-1].split('_')[0]
@@ -75,7 +76,11 @@ class fMRIWholeBrain:
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--top_dir', '-top', type=str,
-                         default='/home/emcmaho7/scratch4-lisik3/emcmaho7/SIEEG_analysis')
+                         default='.')
+    parser.add_argument('--in_dir', type=str, default=None,
+                        help='voxelwise fmri_regression.py outputs (default data/interim/fMRIRegressionWholeBrain)')
+    parser.add_argument('--out_dir', type=str, default=None,
+                        help='default data/interim/fMRIWholeBrain')
     args = parser.parse_args()
     fMRIWholeBrain(args).run()
 

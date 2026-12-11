@@ -16,3 +16,10 @@ src.egg-info/
 .vscode/
 scripts/eeg_preprocessing/fieldtrip/
 scripts/eeg_preprocessing/textprogressbar/
+.claude/settings.local.json
+
+# private fMRI preprocessing repo (not for publication)
+SIfmri_preprocessing/
+
+# copyrighted reference PDFs
+reports/papers/
