@@ -165,8 +165,7 @@ def time_axis(fig, H, w, overlap, y):
 
 def colorbar(fig, H, cmap, vmax, bottom, height):
     cax = fig.add_axes([14.45 / WIDTH, bottom / H, 0.18 / WIDTH, height / H])
-    cb = fig.colorbar(ScalarMappable(norm=Normalize(0, vmax), cmap=cmap), cax=cax, extend='max',
-                      extendfrac=0.05)
+    cb = fig.colorbar(ScalarMappable(norm=Normalize(0, vmax), cmap=cmap), cax=cax)
     cb.set_ticks(np.round(np.arange(0, vmax + 1e-9, 0.1), 1))
     cb.ax.tick_params(labelsize=12)
     cb.set_label('Prediction ($r$)', fontsize=14, rotation=270, labelpad=18)
