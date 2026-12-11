@@ -7,8 +7,7 @@ when each brain region's response, and each visual and social feature within it,
 can be predicted from the EEG.
 
 The active branch is `touchstone`, which starts from the code behind the submitted
-manuscript (6d4e387). `BUGFIXES.md` lists every change since then: bugs first, then
-methodological changes. `elife-revisions` keeps the earlier revision attempt for
+manuscript (6d4e387). `elife-revisions` keeps the earlier revision attempt for
 reference.
 
 ## Data
@@ -126,7 +125,6 @@ src/                shared code (loading, regression, statistics, latency, plott
 reports/figures/    figure outputs; reports/writing/ (manuscript, response) and
                     reports/papers/ are git-ignored
 makefile            the pipeline
-BUGFIXES.md         changes since the submitted manuscript
 ```
 
 `SIfmri_preprocessing/` (git-ignored) is a private copy of the fMRI preprocessing
