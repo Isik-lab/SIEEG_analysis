@@ -1,5 +1,6 @@
 """Two-sided test of the r-weighted effective dimensionality of the voxelwise EEG -> fMRI
-weights against each EEG participant's baseline (-200 to 0 ms mean), from 0 ms onward:
+weights (computed per fMRI participant, then averaged over fMRI participants within each EEG
+participant) against each EEG participant's baseline (-200 to 0 ms mean), from 0 ms onward:
 sign-flip permutation test across EEG participants (10,000 permutations), cluster-corrected
 over time with the maximum absolute cluster mass (cluster-forming |t| > t_crit(0.05, two-sided)).
 Response to reviewers, R1 rec. 11. Outputs voxel_beta_dimensionality_stats.csv and the plot (.pdf, .png).
@@ -23,7 +24,8 @@ N_BOOT = 10000
 
 out = 'data/interim/EEGDimensionality'
 df = pd.concat(pd.read_csv(f) for f in glob.glob(f'{out}/sub-*_voxel_beta_dimensionality.csv'))
-wide = df.pivot(index='sub', columns='time', values='ed_r_weighted')
+assert 'fmri_subj_id' in df, 'rerun voxel_beta_dimensionality.py (per-fMRI-participant ED)'
+wide = df.groupby(['sub', 'time']).ed_r_weighted.mean().unstack('time')
 times = wide.columns.to_numpy()
 base = wide.loc[:, times < 0].mean(1)
 post = times >= 0
