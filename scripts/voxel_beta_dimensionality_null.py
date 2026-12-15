@@ -6,7 +6,8 @@ predictions scored against the real test fMRI. To keep the cost close to one who
 a fixed random subset of --n_vox_per_subj voxels per fMRI participant (seed 0) is used, for the
 real fit (perm = -1) and the --n_perm shuffles alike. Settings otherwise as
 voxel_beta_dimensionality.py (12 mm smoothed betas, alpha by LOO Pearson over logspace(-1, 7, 33)).
-Output: --out_dir/<sub>_voxel_beta_dimensionality_null.csv (time, perm, ed_r_weighted).
+As there, the ED is computed separately for each fMRI participant (not pooled).
+Output: --out_dir/<sub>_voxel_beta_dimensionality_null.csv (time, perm, fmri_subj_id, ed_r_weighted).
 """
 import argparse
 from pathlib import Path
@@ -53,6 +54,7 @@ def main():
         rng.choice(np.where(fmri_meta.subj_id.to_numpy() == s)[0], args.n_vox_per_subj, replace=False)
         for s in sorted(fmri_meta.subj_id.unique())]))
     data['fmri'] = data['fmri'].iloc[:, cols]
+    fmri_subj = fmri_meta.subj_id.to_numpy()[cols]
     train, test = reg.split_and_norm(behavior, data)
     y_train, y_true, _ = dict_to_tensor(train, test, ['fmri'])
     n_vox = y_train.shape[1]
@@ -68,8 +70,11 @@ def main():
         beta = fit['betas'].cpu().numpy().T                          # (target, channel)
         r = np.asarray(compute_score(y_eval, fit['yhat'], score_type='pearsonr').cpu().numpy())
         for k in range(1 + args.n_perm):
-            sl = slice(k * n_vox, (k + 1) * n_vox)
-            rows.append({'time': time_map[time_ind], 'perm': k - 1, 'ed_r_weighted': weighted_ed(beta[sl], r[sl])})
+            b, rk = beta[k * n_vox:(k + 1) * n_vox], r[k * n_vox:(k + 1) * n_vox]
+            for subj in sorted(np.unique(fmri_subj)):
+                m = fmri_subj == subj
+                rows.append({'time': time_map[time_ind], 'perm': k - 1, 'fmri_subj_id': subj,
+                             'ed_r_weighted': weighted_ed(b[m], rk[m])})
     stem = Path(args.eeg_file).name.split('.parquet')[0]
     df = pd.DataFrame(rows); df.insert(0, 'sub', stem)
     df.to_csv(f'{args.out_dir}/{stem}_voxel_beta_dimensionality_null.csv', index=False)
